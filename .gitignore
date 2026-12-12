@@ -1,0 +1,19 @@
+# Build output: made again by cargo and the build scripts (GitHub Actions makes the packages).
+/target/
+/dist/
+# The engine's programs, built from engine/rclone by engine/build-engine.sh.
+/engine/bin/
+# Tools downloaded to build on this computer (Go and its module cache).
+/.tools/
+# Editors and the Finder.
+.idea/
+.vscode/
+.DS_Store
+*.swp
+# Never commit signing keys or certificates.
+*.keystore
+*.jks
+*.p12
+*.pfx
+# Test pictures (--screenshot).
+/shots/

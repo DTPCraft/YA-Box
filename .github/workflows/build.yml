@@ -1,0 +1,173 @@
+name: Compilar
+
+# One universal installer per system, each with YA! Box and its engine (rclone, built from
+# engine/rclone) for both processors inside; when installed it keeps the computer's own:
+#   macOS    YA-Box-<versión>-macOS.dmg            Apple Silicon and Intel in one app
+#   Windows  YA-Box-<versión>-Windows-Setup.exe    x64 and ARM64 (offers WinFsp, which mounting needs)
+#   Linux    yabox_<versión>_all.deb              amd64 and arm64 (depends on fuse3)
+# Each installer is also tried: installed, checked that it chose the computer's processor, that
+# YA! Box starts and that its engine runs, then removed. A tag like v0.2.0 also publishes the
+# installers as a GitHub release, with SHA256SUMS.txt.
+
+on:
+  push:
+  pull_request:
+  # The "Run workflow" button in the Actions tab.
+  workflow_dispatch:
+
+# A newer push stops the build still running for the same branch (it saves minutes).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pruebas:
+    name: Pruebas (código y motor)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/rclone/go.mod
+          cache-dependency-path: engine/rclone/go.sum
+      - name: FUSE
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3
+      - name: Pruebas del código
+        run: cargo test
+      - name: El motor
+        run: bash engine/build-engine.sh
+      - name: El motor arranca
+        run: cargo run --release -- --selftest
+      - name: Todo de verdad con carpetas de prueba
+        # Indexing, duplicates, renaming, comparing and two-way sync always run; the mount step
+        # needs FUSE inside GitHub's machine, which may not allow it.
+        continue-on-error: true
+        run: cargo run --release -- --selftest-full "$RUNNER_TEMP/yabox-selftest"
+
+  macos:
+    name: macOS (Apple Silicon e Intel) · .dmg
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/rclone/go.mod
+          cache-dependency-path: engine/rclone/go.sum
+      - name: macFUSE (para montar también con macFUSE o FUSE-T)
+        # Its headers let the engine include rclone's «cmount»; without them it mounts with the
+        # Mac's own NFS, which needs nothing installed. So this step may fail without harm.
+        continue-on-error: true
+        run: brew install --cask macfuse
+      - name: Compilar la app universal y el .dmg
+        run: bash packaging/macos/build-dmg.sh
+      - name: Probar el .dmg
+        env:
+          CHECK_DMG_STRICT: "1"
+        run: bash packaging/macos/check-dmg.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: YA-Box-macOS
+          path: target/dist/*.dmg
+
+  windows:
+    name: Windows (x64 y ARM64) · instalador
+    # Both on an x64 machine: Visual Studio there also builds for ARM64, and Go builds the engine
+    # for both.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/rclone/go.mod
+          cache-dependency-path: engine/rclone/go.sum
+      - name: Compilar para x64 y ARM64
+        shell: bash
+        run: |
+          cargo build --release --target x86_64-pc-windows-msvc
+          cargo build --release --target aarch64-pc-windows-msvc
+      - name: El motor para x64 y ARM64
+        run: ./engine/build-engine.ps1
+      - name: Inno Setup
+        # 6.3 or later; if this step couldn't install it, the installer script installs it itself.
+        run: |
+          choco upgrade innosetup -y --no-progress
+          if ($LASTEXITCODE -ne 0) { Write-Warning "Chocolatey no pudo instalar Inno Setup (código $LASTEXITCODE): lo instalará el script del instalador." }
+          exit 0
+      - name: Crear el instalador
+        run: ./packaging/windows/build-installer.ps1 -NoBuild
+      - name: Probar el instalador
+        run: ./packaging/windows/check-installer.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: YA-Box-Windows
+          path: target/dist/*.exe
+
+  linux:
+    name: Linux (x64 y ARM64) · .deb
+    # Ubuntu 22.04, so the programs also run on older systems (glibc 2.35: Ubuntu 22.04, Debian 12
+    # and later). Both programs are built here: the ARM64 one with ARM64's linker (YA! Box links no
+    # other system library) and both engines with Go.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/rclone/go.mod
+          cache-dependency-path: engine/rclone/go.sum
+      - name: Enlazador de ARM64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Compilar los dos programas, los dos motores y el .deb
+        run: bash packaging/linux/build-deb.sh
+      - name: Probar la instalación en un PC (amd64)
+        run: sudo bash packaging/linux/check-deb.sh
+      - name: Emulador ARM64
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Probar la instalación en ARM64 (emulado)
+        run: docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w ubuntu:22.04 bash -c "apt-get update -qq > /dev/null && bash packaging/linux/check-deb.sh"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: YA-Box-Linux
+          path: target/dist/*.deb
+
+  publicar:
+    name: Publicar la versión
+    # Only for tags like v0.2.0 (GitHub Desktop: History, right-click a change, Create Tag…).
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [pruebas, macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sumas de comprobación
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - name: Crear la versión con los instaladores
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "YA! Box ${GITHUB_REF_NAME#v}" --generate-notes

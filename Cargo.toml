@@ -1,0 +1,51 @@
+[package]
+name = "yabox"
+version = "0.1.0"
+edition = "2021"
+description = "YA! Box: monta Box, Google Drive, OneDrive y más nubes como discos locales, busca duplicados, renombra en masa e indexa su contenido"
+default-run = "YABox"
+rust-version = "1.85"
+build = "build.rs"
+
+# The installers (one per system, each with both processors inside) are made by the scripts in
+# packaging/ and by .github/workflows/build.yml; README.md, «Instaladores». The engine (rclone,
+# built from engine/rclone) is made by engine/build-engine.sh and travels beside the program.
+[[bin]]
+name = "YABox"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.37"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+# YA! Box's icons are drawn from the SVG files in assets/ (Lucide's line, as in YA! Font and YA! Design).
+resvg = { version = "0.49", default-features = false }
+# Patterns in the bulk renamer (find and replace with regular expressions).
+regex = "1"
+# The text inside Word, LibreOffice and PowerPoint files, for the index of contents.
+zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+# Desktop only: the system's file windows.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+rfd = "0.18"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The window library eframe uses (same version), for opening without taking focus (--screenshot).
+winit = { version = "0.30", default-features = false }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Binaries to hand out: fully optimised, smaller, without debug symbols.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

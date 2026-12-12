@@ -1,0 +1,795 @@
+//! Adding a cloud: choose the service, fill in what it needs (nothing for those that sign in in
+//! the web browser) and YA! Box connects it with the engine, step by step (rclone's own
+//! configuration questions, asked here in plain words); at the end, it mounts as a disk.
+
+use crate::app::{App, Msg};
+use crate::i18n::{t, ts};
+use crate::model::DriveCfg;
+use crate::providers::{Group, Kind, Provider, ALL};
+use crate::theme::{self, Tip};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    Pick,
+    Form,
+    Working,
+    Question,
+    Done,
+}
+
+pub struct Wizard {
+    pub step: Step,
+    pub provider: Option<&'static Provider>,
+    /// A kind of storage from the engine's full list («Todos los servicios»).
+    pub generic: Option<Value>,
+    pub label: String,
+    pub values: HashMap<String, String>,
+    /// Encrypted folders: the disk and the folder in it.
+    pub inside: (String, String),
+    pub remote: String,
+    pub question: Option<Value>,
+    pub state: String,
+    pub answer: String,
+    pub error: Option<String>,
+    pub mount_now: bool,
+    pub filter: String,
+    pub show_all: bool,
+    /// Signing in again to an existing disk.
+    pub reconnect: bool,
+    pub status: String,
+    pub created: bool,
+}
+
+impl Wizard {
+    fn backend(&self) -> String {
+        if let Some(p) = self.provider {
+            return p.backend.to_string();
+        }
+        self.generic.as_ref().and_then(|g| g.get("Name")).and_then(|n| n.as_str()).unwrap_or("").to_string()
+    }
+
+    fn display_name(&self) -> String {
+        if let Some(p) = self.provider {
+            return p.name.to_string();
+        }
+        crate::providers::backend_name(&self.backend())
+    }
+}
+
+/// The engine's configuration questions, in plain words (others show the engine's own help).
+fn question_title(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "config_change_team_drive" => t("¿Quieres usar una unidad compartida de Google Drive?", "Do you want to use a Google Drive shared drive?"),
+        "config_team_drive" => t("Elige la unidad compartida", "Choose the shared drive"),
+        "config_type" => t("¿Qué quieres conectar?", "What do you want to connect?"),
+        "config_driveid" => t("Elige la unidad", "Choose the drive"),
+        "config_drive_ok" => t("¿Es esta la unidad correcta?", "Is this the right drive?"),
+        "config_site" | "config_site_url" => t("Dirección del sitio de SharePoint", "SharePoint site address"),
+        "config_search_term" => t("Busca el sitio de SharePoint", "Search for the SharePoint site"),
+        "config_2fa" | "2fa" | "config_code" => t("Código de verificación", "Verification code"),
+        "config_refresh_token" => t("¿Pedir un acceso nuevo?", "Ask for new access?"),
+        "config_login_token" | "config_token" => t("Código de inicio de sesión", "Login token"),
+        "config_mountpoint" => t("Elige la carpeta", "Choose the folder"),
+        "config_device" => t("Elige el dispositivo", "Choose the device"),
+        "config_root_folder_id" => t("Carpeta raíz", "Root folder"),
+        _ => return None,
+    })
+}
+
+impl App {
+    pub fn open_wizard(&mut self, id: Option<&str>) {
+        let mut w = Wizard {
+            step: Step::Pick,
+            provider: None,
+            generic: None,
+            label: String::new(),
+            values: HashMap::new(),
+            inside: (self.settings.drives.iter().find(|d| d.backend != "crypt").map(|d| d.remote.clone()).unwrap_or_default(), "YA! Box Cifrado".into()),
+            remote: String::new(),
+            question: None,
+            state: String::new(),
+            answer: String::new(),
+            error: None,
+            mount_now: true,
+            filter: String::new(),
+            show_all: false,
+            reconnect: false,
+            status: String::new(),
+            created: false,
+        };
+        match id {
+            Some("*") => {
+                w.show_all = true;
+                self.load_providers();
+            }
+            Some(id) => {
+                if let Some(p) = crate::providers::by_id(id) {
+                    self.wizard_pick(&mut w, p);
+                }
+            }
+            None => {}
+        }
+        self.wizard = Some(w);
+    }
+
+    fn wizard_pick(&self, w: &mut Wizard, p: &'static Provider) {
+        w.provider = Some(p);
+        w.generic = None;
+        w.step = Step::Form;
+        w.error = None;
+        w.values.clear();
+        for f in p.fields {
+            if !f.default.is_empty() {
+                w.values.insert(f.key.to_string(), f.default.to_string());
+            }
+        }
+        let taken: Vec<String> = self.settings.drives.iter().map(|d| d.label.clone()).collect();
+        let mut label = p.name.to_string();
+        let mut n = 2;
+        while taken.iter().any(|x| x == &label) {
+            label = format!("{} {n}", p.name);
+            n += 1;
+        }
+        w.label = label;
+        w.mount_now = p.backend != "alias";
+    }
+
+    fn load_providers(&self) {
+        if self.all_providers.is_some() {
+            return;
+        }
+        self.work(|rc, tx| {
+            let r = rc.call("config/providers", json!({})).map(|v| v.get("providers").and_then(|p| p.as_array()).cloned().unwrap_or_default());
+            tx.send(Msg::Providers(r));
+        });
+    }
+
+    /// Signing in again to a disk whose access ran out.
+    pub fn reconnect(&mut self, remote: &str) {
+        let Some(d) = self.drive(remote).cloned() else { return };
+        self.open_wizard(Some(&d.provider));
+        if let Some(w) = self.wizard.as_mut() {
+            w.reconnect = true;
+            w.remote = remote.to_string();
+            w.label = d.label.clone();
+            w.created = true;
+            w.mount_now = false;
+            w.step = Step::Working;
+            w.status = t("Abriendo el navegador para iniciar sesión…", "Opening the browser to sign in…").into();
+        }
+        let r = remote.to_string();
+        self.work(move |rc, tx| {
+            let cancel = AtomicBool::new(false);
+            let res = rc.call_job("config/update", json!({ "name": r, "parameters": {}, "opt": { "nonInteractive": true, "obscure": true } }), &cancel, |_| {});
+            tx.send(Msg::Wizard(res));
+        });
+    }
+
+    fn wizard_connect(&mut self) {
+        let Some(w) = self.wizard.as_mut() else { return };
+        // What the form says, checked.
+        let mut params = serde_json::Map::new();
+        if let Some(p) = w.provider {
+            for (k, v) in p.fixed {
+                params.insert(k.to_string(), json!(v));
+            }
+            for f in p.fields {
+                let v = if f.kind == Kind::DriveFolder {
+                    if w.inside.0.is_empty() {
+                        String::new()
+                    } else {
+                        let d = self.settings.drive(&w.inside.0).map(|d| d.fs()).unwrap_or_else(|| format!("{}:", w.inside.0));
+                        let sep = if d.ends_with(':') { "" } else { "/" };
+                        format!("{d}{sep}{}", w.inside.1.trim_matches('/'))
+                    }
+                } else {
+                    w.values.get(f.key).cloned().unwrap_or_default()
+                };
+                if f.required && v.trim().is_empty() {
+                    w.error = Some(ts(format!("Falta «{}».", t(f.es, f.en)), format!("«{}» is missing.", t(f.es, f.en))));
+                    return;
+                }
+                if !v.trim().is_empty() {
+                    let v = if f.kind == Kind::File || f.kind == Kind::Folder { v.trim().replacen('~', &crate::paths::home().display().to_string(), 1) } else { v.trim().to_string() };
+                    params.insert(f.key.to_string(), json!(v));
+                }
+            }
+        } else if let Some(g) = &w.generic {
+            for o in g.get("Options").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
+                let name = o.get("Name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                if let Some(v) = w.values.get(&name) {
+                    if !v.trim().is_empty() {
+                        params.insert(name, json!(v.trim()));
+                    }
+                }
+            }
+        }
+        if w.label.trim().is_empty() {
+            w.error = Some(t("Ponle un nombre al disco.", "Give the disk a name.").into());
+            return;
+        }
+        let taken: Vec<String> = self.settings.drives.iter().map(|d| d.remote.clone()).collect();
+        w.remote = crate::providers::remote_id(&w.label, &taken);
+        w.step = Step::Working;
+        w.error = None;
+        w.created = true;
+        let browser = w.provider.map(|p| p.browser).unwrap_or(false);
+        w.status = if browser { t("Abriendo el navegador para iniciar sesión…", "Opening the browser to sign in…").into() } else { t("Conectando…", "Connecting…").into() };
+        let name = w.remote.clone();
+        let backend = w.backend();
+        let params = Value::Object(params);
+        self.work(move |rc, tx| {
+            let cancel = AtomicBool::new(false);
+            let res = rc.call_job("config/create", json!({ "name": name, "type": backend, "parameters": params, "opt": { "nonInteractive": true, "obscure": true } }), &cancel, |_| {});
+            tx.send(Msg::Wizard(res));
+        });
+    }
+
+    fn wizard_continue(&mut self, answer: String) {
+        let Some(w) = self.wizard.as_mut() else { return };
+        w.step = Step::Working;
+        w.error = None;
+        let is_local = w.question.as_ref().and_then(|q| q.get("Name")).and_then(|n| n.as_str()) == Some("config_is_local");
+        w.status = if is_local { t("Inicia sesión en el navegador que se ha abierto y da permiso a YA! Box. Vuelve aquí al terminar.", "Sign in in the browser that opened and allow YA! Box. Come back here when you're done.").into() } else { t("Conectando…", "Connecting…").into() };
+        let name = w.remote.clone();
+        let state = w.state.clone();
+        self.work(move |rc, tx| {
+            let cancel = AtomicBool::new(false);
+            let res = rc.call_job("config/update", json!({ "name": name, "parameters": {}, "opt": { "nonInteractive": true, "continue": true, "obscure": true, "state": state, "result": answer } }), &cancel, |_| {});
+            tx.send(Msg::Wizard(res));
+        });
+    }
+
+    /// The engine's answer to a step: another question, done, or an error.
+    pub fn wizard_answer(&mut self, res: Result<Value, String>) {
+        let Some(w) = self.wizard.as_mut() else { return };
+        match res {
+            Err(e) => {
+                w.error = Some(e);
+                w.step = if w.reconnect { Step::Working } else if w.question.is_some() { Step::Question } else { Step::Form };
+                w.status.clear();
+            }
+            Ok(out) => {
+                let state = out.get("State").and_then(|s| s.as_str()).unwrap_or("").to_string();
+                let error = out.get("Error").and_then(|s| s.as_str()).unwrap_or("").to_string();
+                let option = out.get("Option").cloned().filter(|o| !o.is_null());
+                if state.is_empty() {
+                    if !error.is_empty() {
+                        w.error = Some(error);
+                        w.step = Step::Form;
+                        return;
+                    }
+                    w.step = Step::Done;
+                    w.status.clear();
+                    if !w.reconnect {
+                        let p = w.provider;
+                        let backend = w.backend();
+                        let d = DriveCfg {
+                            remote: w.remote.clone(),
+                            label: w.label.trim().to_string(),
+                            backend: backend.clone(),
+                            provider: p.map(|p| p.id.to_string()).unwrap_or_default(),
+                            auto_mount: backend != "alias",
+                            created: crate::fmtx::now_secs(),
+                            ..Default::default()
+                        };
+                        let remote = d.remote.clone();
+                        self.settings.drives.retain(|x| x.remote != remote);
+                        self.settings.drives.push(d);
+                        self.dupes.scope.insert(remote.clone());
+                        self.selected = Some(remote.clone());
+                        self.save();
+                        self.refresh_remotes();
+                        self.refresh_about(&remote);
+                    }
+                    return;
+                }
+                let name = option.as_ref().and_then(|o| o.get("Name")).and_then(|n| n.as_str()).unwrap_or("").to_string();
+                w.state = state;
+                w.question = option.clone();
+                w.error = if error.is_empty() { None } else { Some(error) };
+                // Asked of every service that signs in in the browser: yes, this computer has one.
+                if name == "config_is_local" || (w.reconnect && name == "config_refresh_token") {
+                    self.wizard_continue("true".into());
+                    return;
+                }
+                let default = option.as_ref().and_then(|o| o.get("DefaultStr").and_then(|d| d.as_str()).map(str::to_string).or_else(|| o.get("Default").map(|d| match d {
+                    Value::String(s) => s.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                }))).unwrap_or_default();
+                if let Some(w) = self.wizard.as_mut() {
+                    w.answer = default;
+                    w.step = Step::Question;
+                }
+            }
+        }
+    }
+
+    fn wizard_cancel(&mut self) {
+        if let Some(w) = self.wizard.take() {
+            if w.created && !w.reconnect && w.step != Step::Done {
+                let name = w.remote.clone();
+                self.work(move |rc, _tx| {
+                    let _ = rc.call("config/oauthstop", json!({}));
+                    let _ = rc.call("config/delete", json!({ "name": name }));
+                });
+            } else if w.step == Step::Working {
+                self.work(|rc, _tx| {
+                    let _ = rc.call("config/oauthstop", json!({}));
+                });
+            }
+        }
+    }
+
+    pub fn wizard_ui(&mut self, ctx: &egui::Context) {
+        if self.wizard.is_none() {
+            return;
+        }
+        let pal = self.pal;
+        let mut close = false;
+        let mut finish = false;
+        let modal = egui::Modal::new(egui::Id::unique("wizard")).backdrop_color(Color32::from_black_alpha(120)).frame(egui::Frame::NONE.fill(pal.card).corner_radius(14).stroke(Stroke::new(1.0, pal.line)).inner_margin(egui::Margin::same(20))).show(ctx, |ui| {
+            ui.set_width(700.0);
+            let step = self.wizard.as_ref().map(|w| w.step).unwrap_or(Step::Pick);
+            if step != Step::Form {
+                ui.set_min_height(300.0);
+            }
+            // The header.
+            ui.horizontal(|ui| {
+                if let Some(tex) = crate::icons::app_icon(ui.ctx(), 64) {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                    ui.painter().image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                }
+                ui.vertical(|ui| {
+                    let title = match step {
+                        Step::Pick => t("Añadir una nube o un servidor", "Add a cloud or a server").to_string(),
+                        Step::Done => t("Listo", "Done").to_string(),
+                        _ => self.wizard.as_ref().map(|w| w.display_name()).unwrap_or_default(),
+                    };
+                    ui.label(egui::RichText::new(title).font(theme::semibold(16.0)).color(pal.ink));
+                    let sub = match step {
+                        Step::Pick => t("Elige el servicio: se montará como un disco de este equipo.", "Choose the service: it will mount as a disk of this computer."),
+                        Step::Form => t("Lo que hace falta para conectarlo.", "What it needs to connect."),
+                        Step::Working | Step::Question => t("Conectando con el servicio.", "Connecting to the service."),
+                        Step::Done => t("La conexión está guardada en este equipo.", "The connection is saved on this computer."),
+                    };
+                    ui.label(egui::RichText::new(sub).size(12.0).color(pal.muted));
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if theme::icon_button(ui, &pal, "x", 26.0, false, t("Cerrar", "Close")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            match step {
+                Step::Pick => self.wizard_pick_ui(ui),
+                Step::Form => self.wizard_form_ui(ui),
+                Step::Working => self.wizard_working_ui(ui, &mut close),
+                Step::Question => self.wizard_question_ui(ui),
+                Step::Done => {
+                    if self.wizard_done_ui(ui) {
+                        finish = true;
+                    }
+                }
+            }
+        });
+        if modal.should_close() && self.wizard.as_ref().map(|w| w.step != Step::Working).unwrap_or(true) {
+            close = true;
+        }
+        if finish {
+            if let Some(w) = self.wizard.take() {
+                if w.mount_now && !w.reconnect {
+                    let r = w.remote.clone();
+                    // The engine has just saved the connection: mount once it is known.
+                    self.mount(&r);
+                }
+                if w.reconnect {
+                    self.toast(t("Sesión renovada.", "Signed in again."), false);
+                }
+            }
+        } else if close {
+            self.wizard_cancel();
+        }
+    }
+
+    fn wizard_pick_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        let mut picked: Option<&'static Provider> = None;
+        let mut picked_generic: Option<Value> = None;
+        let show_all = self.wizard.as_ref().map(|w| w.show_all).unwrap_or(false);
+        egui::ScrollArea::vertical().id_salt("wizard-pick").max_height(400.0).auto_shrink([false, true]).show(ui, |ui| {
+            if !show_all {
+                for (group, title) in [(Group::Cloud, t("Nubes", "Clouds")), (Group::Server, t("Servidores y almacenamiento", "Servers and storage")), (Group::More, t("Más con YA! Box", "More with YA! Box"))] {
+                    theme::section_title(ui, &pal, title);
+                    let list: Vec<&'static Provider> = ALL.iter().filter(|p| p.group == group).collect();
+                    let w = ui.available_width();
+                    let cols = 5;
+                    let tw = (w - 8.0 * (cols as f32 - 1.0)) / cols as f32;
+                    for row in list.chunks(cols) {
+                        let (rr, _) = ui.allocate_exact_size(Vec2::new(w, 70.0), Sense::hover());
+                        for (i, p) in row.iter().enumerate() {
+                            let cr = Rect::from_min_size(Pos2::new(rr.left() + i as f32 * (tw + 8.0), rr.top()), Vec2::new(tw, 64.0));
+                            let resp = ui.interact(cr, ui.scope_id().with(("wpick", p.id)), Sense::click());
+                            ui.painter().rect_filled(cr, CornerRadius::same(10), if resp.hovered() { pal.hover } else if pal.dark { Color32::from_white_alpha(6) } else { Color32::from_black_alpha(5) });
+                            let tile = Rect::from_center_size(Pos2::new(cr.center().x, cr.top() + 22.0), Vec2::splat(28.0));
+                            theme::provider_tile(ui.painter(), ui.ctx(), tile, Color32::from_rgb(p.color[0], p.color[1], p.color[2]), p.icon);
+                            ui.painter().text(Pos2::new(cr.center().x, cr.bottom() - 12.0), Align2::CENTER_CENTER, p.name, FontId::proportional(11.5), pal.ink);
+                            if resp.tip(t(p.es, p.en)).clicked() {
+                                picked = Some(p);
+                            }
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+                ui.add_space(4.0);
+                if theme::tool_button(ui, &pal, "list", t("Todos los servicios del motor (más de 70)…", "Every service the engine knows (70+)…"), "").clicked() {
+                    if let Some(w) = self.wizard.as_mut() {
+                        w.show_all = true;
+                    }
+                    self.load_providers();
+                }
+            } else {
+                ui.horizontal(|ui| {
+                    if theme::tool_button(ui, &pal, "chevron-left", t("Volver", "Back"), "").clicked() {
+                        if let Some(w) = self.wizard.as_mut() {
+                            w.show_all = false;
+                        }
+                    }
+                    if let Some(w) = self.wizard.as_mut() {
+                        theme::text_field(ui, &mut w.filter, t("Buscar servicio", "Search service"), 260.0, false);
+                    }
+                });
+                ui.add_space(6.0);
+                match self.all_providers.clone() {
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().size(14.0));
+                            ui.label(t("Pidiendo la lista al motor…", "Asking the engine for the list…"));
+                        });
+                    }
+                    Some(list) => {
+                        let filter = self.wizard.as_ref().map(|w| w.filter.to_lowercase()).unwrap_or_default();
+                        for p in list.iter() {
+                            if p.get("Hide").and_then(|h| h.as_bool()).unwrap_or(false) {
+                                continue;
+                            }
+                            let name = p.get("Name").and_then(|n| n.as_str()).unwrap_or("");
+                            let desc = p.get("Description").and_then(|n| n.as_str()).unwrap_or("");
+                            if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !desc.to_lowercase().contains(&filter) {
+                                continue;
+                            }
+                            let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), Sense::click());
+                            if resp.hovered() {
+                                ui.painter().rect_filled(r, CornerRadius::same(7), pal.hover);
+                            }
+                            let (c, icon) = crate::providers::look("", name);
+                            theme::provider_tile(ui.painter(), ui.ctx(), Rect::from_min_size(Pos2::new(r.left() + 6.0, r.top() + 5.0), Vec2::splat(24.0)), Color32::from_rgb(c[0], c[1], c[2]), icon);
+                            ui.painter().text(Pos2::new(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, crate::providers::backend_name(name), theme::semibold(12.5), pal.ink);
+                            ui.painter().text(Pos2::new(r.left() + 200.0, r.center().y), Align2::LEFT_CENTER, desc, FontId::proportional(12.0), pal.muted);
+                            if resp.clicked() {
+                                if let Some(known) = crate::providers::by_backend(name) {
+                                    picked = Some(known);
+                                } else {
+                                    picked_generic = Some(p.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        if let Some(p) = picked {
+            let mut w = self.wizard.take().unwrap();
+            self.wizard_pick(&mut w, p);
+            self.wizard = Some(w);
+        } else if let Some(g) = picked_generic {
+            if let Some(w) = self.wizard.as_mut() {
+                let name = g.get("Name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                w.label = crate::providers::backend_name(&name);
+                w.values.clear();
+                for o in g.get("Options").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
+                    if let (Some(n), Some(d)) = (o.get("Name").and_then(|n| n.as_str()), o.get("DefaultStr").and_then(|d| d.as_str())) {
+                        if !d.is_empty() {
+                            w.values.insert(n.to_string(), d.to_string());
+                        }
+                    }
+                }
+                w.generic = Some(g);
+                w.provider = None;
+                w.step = Step::Form;
+                w.error = None;
+            }
+        }
+    }
+
+    fn wizard_form_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        let drives: Vec<(String, String)> = self.settings.drives.iter().filter(|d| d.backend != "crypt").map(|d| (d.remote.clone(), d.label.clone())).collect();
+        let mut back = false;
+        let mut connect = false;
+        let Some(w) = self.wizard.as_mut() else { return };
+        let lw = 170.0;
+        egui::ScrollArea::vertical().id_salt("wizard-form").max_height(330.0).auto_shrink([false, true]).show(ui, |ui| {
+            if let Some(p) = w.provider {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+                    theme::provider_tile(ui.painter(), ui.ctx(), r, Color32::from_rgb(p.color[0], p.color[1], p.color[2]), p.icon);
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(t(p.es, p.en)).size(12.5).color(pal.muted));
+                });
+                ui.add_space(10.0);
+            }
+            theme::form_row(ui, &pal, t("Nombre del disco", "Disk name"), lw, |ui| {
+                theme::text_field(ui, &mut w.label, "", 300.0, false);
+            });
+            if let Some(p) = w.provider {
+                for f in p.fields {
+                    let label = t(f.es, f.en);
+                    let label = if f.required { label.to_string() } else { label.to_string() };
+                    theme::form_row(ui, &pal, &label, lw, |ui| {
+                        let v = w.values.entry(f.key.to_string()).or_default();
+                        match f.kind {
+                            Kind::Text | Kind::Number => {
+                                theme::text_field(ui, v, f.hint, 300.0, false);
+                            }
+                            Kind::Password => {
+                                theme::text_field(ui, v, "", 300.0, true);
+                            }
+                            Kind::Bool => {
+                                let mut on = v == "true";
+                                if theme::checkbox(ui, &mut on, "").changed() {
+                                    *v = on.to_string();
+                                }
+                            }
+                            Kind::Choice(opts) => {
+                                let shown = opts.iter().find(|(k, _)| k == v).map(|(_, l)| l.to_string()).unwrap_or_else(|| v.clone());
+                                theme::combo(("choice", f.key)).selected_text(shown).width(300.0).show_ui(ui, |ui| {
+                                    for (k, l) in opts.iter() {
+                                        ui.selectable_value(v, k.to_string(), *l);
+                                    }
+                                });
+                            }
+                            Kind::Folder | Kind::File => {
+                                theme::text_field(ui, v, f.hint, 220.0, false);
+                                if ui.button(t("Elegir…", "Choose…")).clicked() {
+                                    let picked = if f.kind == Kind::Folder { rfd::FileDialog::new().pick_folder() } else { rfd::FileDialog::new().pick_file() };
+                                    if let Some(path) = picked {
+                                        *v = path.display().to_string();
+                                        if f.kind == Kind::Folder {
+                                            if let Some(name) = path.file_name() {
+                                                w.label = name.to_string_lossy().to_string();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Kind::DriveFolder => {
+                                let shown = drives.iter().find(|(r, _)| *r == w.inside.0).map(|(_, l)| l.clone()).unwrap_or_else(|| t("Elige un disco", "Choose a disk").into());
+                                theme::combo("inside").selected_text(shown).width(150.0).show_ui(ui, |ui| {
+                                    for (r, l) in &drives {
+                                        ui.selectable_value(&mut w.inside.0, r.clone(), l);
+                                    }
+                                });
+                                theme::text_field(ui, &mut w.inside.1, f.hint, 142.0, false).tip(t("La carpeta de ese disco donde se guardará todo cifrado", "The folder of that disk where everything is kept encrypted"));
+                            }
+                        }
+                    });
+                }
+                if p.browser {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        crate::icons::paint(ui, "globe", Rect::from_min_size(ui.cursor().min + Vec2::new(0.0, 2.0), Vec2::splat(15.0)), pal.accent);
+                        ui.add_space(20.0);
+                        ui.label(egui::RichText::new(t("Al pulsar Conectar se abre tu navegador: inicia sesión en tu cuenta y da permiso. YA! Box no ve tu contraseña.", "Pressing Connect opens your browser: sign in to your account and allow access. YA! Box never sees your password.")).size(12.0).color(pal.muted));
+                    });
+                }
+                if p.backend == "crypt" {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(t("Guarda la contraseña en un lugar seguro: sin ella no se pueden recuperar los archivos.", "Keep the password somewhere safe: without it the files can't be recovered.")).size(12.0).color(pal.warn));
+                }
+            } else if let Some(g) = &w.generic {
+                let desc = g.get("Description").and_then(|d| d.as_str()).unwrap_or("");
+                ui.label(egui::RichText::new(desc).size(12.0).color(pal.muted));
+                ui.add_space(6.0);
+                for o in g.get("Options").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
+                    if o.get("Advanced").and_then(|a| a.as_bool()).unwrap_or(false) {
+                        continue;
+                    }
+                    let name = o.get("Name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+                    if name.is_empty() || name.starts_with("client_") || name == "token" || name == "auth_url" || name == "token_url" {
+                        continue;
+                    }
+                    let help = o.get("Help").and_then(|h| h.as_str()).unwrap_or("").lines().next().unwrap_or("").to_string();
+                    let password = o.get("IsPassword").and_then(|b| b.as_bool()).unwrap_or(false);
+                    let is_bool = o.get("Type").and_then(|t| t.as_str()) == Some("bool");
+                    let examples: Vec<(String, String)> = o.get("Examples").and_then(|e| e.as_array()).map(|a| a.iter().map(|x| (x.get("Value").and_then(|v| v.as_str()).unwrap_or("").to_string(), x.get("Help").and_then(|v| v.as_str()).unwrap_or("").lines().next().unwrap_or("").to_string())).collect()).unwrap_or_default();
+                    let exclusive = o.get("Exclusive").and_then(|b| b.as_bool()).unwrap_or(false);
+                    theme::form_row_tip(ui, &pal, &name, lw, &help, |ui| {
+                        let v = w.values.entry(name.clone()).or_default();
+                        if is_bool {
+                            let mut on = v == "true";
+                            if theme::checkbox(ui, &mut on, "").changed() {
+                                *v = on.to_string();
+                            }
+                        } else if !examples.is_empty() && exclusive {
+                            theme::combo(("gen", name.clone())).selected_text(v.clone()).width(300.0).show_ui(ui, |ui| {
+                                for (k, l) in &examples {
+                                    ui.selectable_value(v, k.clone(), format!("{k} — {l}"));
+                                }
+                            });
+                        } else {
+                            theme::text_field(ui, v, "", 300.0, password);
+                        }
+                    });
+                }
+            }
+        });
+        if let Some(e) = &w.error {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new(e).size(12.0).color(pal.danger));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button(t("Atrás", "Back")).clicked() {
+                back = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::primary_button(ui, &pal, t("Conectar", "Connect"), self.rc.is_some()).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    connect = true;
+                }
+            });
+        });
+        if back {
+            if let Some(w) = self.wizard.as_mut() {
+                w.step = Step::Pick;
+                w.error = None;
+            }
+        }
+        if connect {
+            self.wizard_connect();
+        }
+    }
+
+    fn wizard_working_ui(&mut self, ui: &mut egui::Ui, close: &mut bool) {
+        let pal = self.pal;
+        let (status, error, browser) = match self.wizard.as_ref() {
+            Some(w) => (w.status.clone(), w.error.clone(), w.provider.map(|p| p.browser).unwrap_or(false)),
+            None => return,
+        };
+        ui.add_space(40.0);
+        ui.vertical_centered(|ui| {
+            if error.is_none() {
+                ui.add(egui::Spinner::new().size(28.0));
+                ui.add_space(12.0);
+            }
+            ui.label(egui::RichText::new(&status).size(13.5).color(pal.ink));
+            if let Some(e) = &error {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new(e).size(12.0).color(pal.danger));
+            }
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
+                if browser && error.is_none() && theme::tool_button(ui, &pal, "external-link", t("Abrir el navegador otra vez", "Open the browser again"), "").clicked() {
+                    self.work(|rc, tx| {
+                        let r = rc.call("config/oauthstatus", json!({})).and_then(|v| v.get("authUrl").and_then(|u| u.as_str()).map(str::to_string).ok_or_else(|| "sin dirección".to_string()));
+                        match r {
+                            Ok(url) => crate::mounts::open_url(&url),
+                            Err(e) => tx.send(Msg::Toast(e, true)),
+                        }
+                    });
+                }
+                if ui.button(t("Cancelar", "Cancel")).clicked() {
+                    *close = true;
+                }
+            });
+        });
+    }
+
+    fn wizard_question_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        let mut go: Option<String> = None;
+        let mut cancel = false;
+        let Some(w) = self.wizard.as_mut() else { return };
+        let q = w.question.clone().unwrap_or(Value::Null);
+        let name = q.get("Name").and_then(|n| n.as_str()).unwrap_or("").to_string();
+        let help = q.get("Help").and_then(|h| h.as_str()).unwrap_or("").to_string();
+        let title = question_title(&name).map(str::to_string).unwrap_or_else(|| help.lines().next().unwrap_or(&name).to_string());
+        let is_bool = q.get("Type").and_then(|t| t.as_str()) == Some("bool");
+        let password = q.get("IsPassword").and_then(|b| b.as_bool()).unwrap_or(false);
+        let examples: Vec<(String, String)> = q.get("Examples").and_then(|e| e.as_array()).map(|a| a.iter().map(|x| (x.get("Value").and_then(|v| v.as_str()).map(str::to_string).unwrap_or_else(|| x.get("Value").map(|v| v.to_string()).unwrap_or_default()), x.get("Help").and_then(|v| v.as_str()).unwrap_or("").to_string())).collect()).unwrap_or_default();
+        ui.label(egui::RichText::new(&title).font(theme::semibold(14.0)).color(pal.ink));
+        if question_title(&name).is_some() || help.lines().count() > 1 {
+            let rest: String = if question_title(&name).is_some() { help.clone() } else { help.lines().skip(1).collect::<Vec<_>>().join("\n") };
+            if !rest.trim().is_empty() {
+                ui.label(egui::RichText::new(rest.trim()).size(11.5).color(pal.muted));
+            }
+        }
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().id_salt("wizard-q").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+            if is_bool {
+                ui.horizontal(|ui| {
+                    if theme::primary_button(ui, &pal, t("Sí", "Yes"), true).clicked() {
+                        go = Some("true".into());
+                    }
+                    if ui.button(t("No", "No")).clicked() {
+                        go = Some("false".into());
+                    }
+                });
+            } else if !examples.is_empty() {
+                for (v, h) in &examples {
+                    let on = w.answer == *v;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+                    if on {
+                        ui.painter().rect_filled(r, CornerRadius::same(7), pal.sel);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, CornerRadius::same(7), pal.hover);
+                    }
+                    let text = if h.is_empty() { v.clone() } else { format!("{}  ·  {v}", h.lines().next().unwrap_or("")) };
+                    ui.painter().text(Pos2::new(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, text, FontId::proportional(12.5), pal.ink);
+                    if resp.clicked() {
+                        w.answer = v.clone();
+                    }
+                    if resp.double_clicked() {
+                        go = Some(v.clone());
+                    }
+                }
+                if !q.get("Exclusive").and_then(|b| b.as_bool()).unwrap_or(false) {
+                    theme::text_field(ui, &mut w.answer, "", 300.0, password);
+                }
+            } else {
+                theme::text_field(ui, &mut w.answer, "", 360.0, password);
+            }
+        });
+        if let Some(e) = &w.error {
+            ui.label(egui::RichText::new(e).size(12.0).color(pal.danger));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button(t("Cancelar", "Cancel")).clicked() {
+                cancel = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !is_bool && theme::primary_button(ui, &pal, t("Continuar", "Continue"), true).clicked() {
+                    go = Some(w.answer.clone());
+                }
+            });
+        });
+        if let Some(a) = go {
+            self.wizard_continue(a);
+        } else if cancel {
+            self.wizard_cancel();
+        }
+    }
+
+    /// True when «Terminar» is pressed.
+    fn wizard_done_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let pal = self.pal;
+        let Some(w) = self.wizard.as_mut() else { return false };
+        let mut done = false;
+        ui.add_space(30.0);
+        ui.vertical_centered(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 28.0, pal.ok);
+            crate::icons::paint(ui, "check", r.shrink(14.0), Color32::WHITE);
+            ui.add_space(12.0);
+            let text = if w.reconnect { ts(format!("{} vuelve a estar conectado.", w.label), format!("{} is connected again.", w.label)) } else { ts(format!("{} está conectado.", w.label), format!("{} is connected.", w.label)) };
+            ui.label(egui::RichText::new(text).font(theme::semibold(15.0)).color(pal.ink));
+            ui.add_space(14.0);
+            if !w.reconnect && w.backend() != "alias" {
+                theme::checkbox(ui, &mut w.mount_now, t("Montarlo ahora como disco", "Mount it now as a disk"));
+                ui.add_space(10.0);
+            }
+            if theme::primary_button(ui, &pal, t("Terminar", "Finish"), true).clicked() {
+                done = true;
+            }
+        });
+        done
+    }
+}

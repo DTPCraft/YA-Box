@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YA! Box
+GenericName=Nubes como discos
+Comment=Monta tus nubes como discos, sincroniza carpetas, busca duplicados, renombra e indexa
+Exec=yabox
+Icon=yabox
+Terminal=false
+Categories=Utility;FileTools;Network;
+Keywords=nube;cloud;Google Drive;OneDrive;Box;Dropbox;rclone;montar;sincronizar;duplicados;
+StartupWMClass=yabox
