@@ -71,10 +71,10 @@ pub fn app_icon(ctx: &egui::Context, px: u32) -> Option<TextureHandle> {
     made
 }
 
-/// The app's icon as PNG bytes, `px` wide.
-fn icon_png(px: u32) -> Result<Vec<u8>, String> {
+/// A drawing (SVG) as PNG bytes, `px` wide.
+pub fn svg_png(svg: &str, px: u32) -> Result<Vec<u8>, String> {
     use image::ImageEncoder as _;
-    let pm = rasterize(APP_ICON_SVG, px).ok_or("no se pudo dibujar el icono")?;
+    let pm = rasterize(svg, px).ok_or("no se pudo dibujar el icono")?;
     let rgba = pm.take_demultiplied();
     let mut out = vec![];
     image::codecs::png::PngEncoder::new(&mut out).write_image(&rgba, px, px, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?;
@@ -83,20 +83,46 @@ fn icon_png(px: u32) -> Result<Vec<u8>, String> {
 
 /// The app's icon at every size the installers use (`--write-icons <folder>`): `yabox-<n>.png`
 /// from 16 to 1024 pixels (Linux), `yabox.icns` (the Mac) and `yabox.ico` (Windows: the small
-/// sizes as 32-bit bitmaps, 256 as PNG).
+/// sizes as 32-bit bitmaps, 256 as PNG); for iPhone and iPad `yabox-ios-1024.png` (the whole
+/// square: iOS rounds its corners), and Android's launcher icons in `android/mipmap-*`.
 pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     for px in [16, 32, 48, 64, 128, 256, 512, 1024] {
-        std::fs::write(dir.join(format!("yabox-{px}.png")), icon_png(px)?).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(format!("yabox-{px}.png")), svg_png(APP_ICON_SVG, px)?).map_err(|e| e.to_string())?;
     }
+    std::fs::write(dir.join("yabox.ico"), ico_bytes(APP_ICON_SVG)?).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("yabox.icns"), icns_bytes(APP_ICON_SVG)?).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("yabox-ios-1024.png"), svg_png(&full_bleed(APP_ICON_SVG), 1024)?).map_err(|e| e.to_string())?;
+    for (density, px) in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
+        let d = dir.join("android").join(format!("mipmap-{density}"));
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        std::fs::write(d.join("ic_launcher.png"), svg_png(APP_ICON_SVG, px)?).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The icon filling its whole square (iPhone and iPad draw their own rounded corners): the
+/// rounded square of the drawing, without margins or corners.
+pub fn full_bleed(svg: &str) -> String {
+    svg.replace("viewBox=\"0 0 1024 1024\"", "viewBox=\"100 100 824 824\"")
+        .replace("rx=\"186\"", "rx=\"0\"")
+        .lines()
+        .filter(|l| !l.contains("stroke-opacity=\"0.10\""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A drawing as a Windows .ico (16 to 256 pixels: the small sizes as 32-bit bitmaps, which every
+/// Windows tool reads, and 256 as PNG).
+pub fn ico_bytes(svg: &str) -> Result<Vec<u8>, String> {
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut images: Vec<Vec<u8>> = vec![];
     for &px in &sizes {
         if px == 256 {
-            images.push(icon_png(px)?);
+            images.push(svg_png(svg, px)?);
             continue;
         }
-        let rgba = rasterize(APP_ICON_SVG, px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
+        let rgba = rasterize(svg, px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
         let mask_row = px.div_ceil(32) * 4;
         let mut b = vec![];
         for v in [40u32, px, px * 2] {
@@ -133,11 +159,15 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     for data in &images {
         ico.extend(data);
     }
-    std::fs::write(dir.join("yabox.ico"), ico).map_err(|e| e.to_string())?;
-    // The Mac's .icns, written here (iconutil refuses icon sets on recent macOS): one PNG per size.
+    Ok(ico)
+}
+
+/// A drawing as the Mac's .icns, written here (iconutil refuses icon sets on recent macOS): one
+/// PNG per size.
+pub fn icns_bytes(svg: &str) -> Result<Vec<u8>, String> {
     let mut entries = vec![];
     for (code, px) in [(b"icp4", 16u32), (b"icp5", 32), (b"ic11", 32), (b"ic12", 64), (b"ic07", 128), (b"ic13", 256), (b"ic08", 256), (b"ic14", 512), (b"ic09", 512), (b"ic10", 1024)] {
-        let png = icon_png(px)?;
+        let png = svg_png(svg, px)?;
         entries.extend(code);
         entries.extend((png.len() as u32 + 8).to_be_bytes());
         entries.extend(png);
@@ -145,7 +175,33 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     let mut icns = b"icns".to_vec();
     icns.extend((entries.len() as u32 + 8).to_be_bytes());
     icns.extend(entries);
-    std::fs::write(dir.join("yabox.icns"), icns).map_err(|e| e.to_string())
+    Ok(icns)
+}
+
+/// A service's icon as a drawing: its colour in the family's rounded square, lighter at the
+/// top, with the white line glyph of its kind (the disks show it in Finder, Explorer and on the
+/// desktop).
+pub fn service_svg(color: [u8; 3], glyph: &str) -> String {
+    let inner = ICONS
+        .iter()
+        .find(|(n, _)| *n == glyph)
+        .map(|(_, s)| {
+            let start = s.find("<svg").and_then(|i| s[i..].find('>').map(|j| i + j + 1)).unwrap_or(0);
+            let end = s.rfind("</svg>").unwrap_or(s.len());
+            s[start..end].replace("currentColor", "#ffffff")
+        })
+        .unwrap_or_default();
+    let light = |c: u8| (c as f32 + (255.0 - c as f32) * 0.18) as u8;
+    let dark = |c: u8| (c as f32 * 0.86) as u8;
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#{:02X}{:02X}{:02X}\"/><stop offset=\"1\" stop-color=\"#{:02X}{:02X}{:02X}\"/></linearGradient></defs><rect x=\"100\" y=\"100\" width=\"824\" height=\"824\" rx=\"186\" fill=\"url(#g)\"/><g transform=\"translate(272 272) scale(20)\" fill=\"none\" stroke=\"#ffffff\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{inner}</g></svg>",
+        light(color[0]),
+        light(color[1]),
+        light(color[2]),
+        dark(color[0]),
+        dark(color[1]),
+        dark(color[2])
+    )
 }
 
 /// The window icon (straight RGBA).

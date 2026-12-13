@@ -1,19 +1,24 @@
 # YA! Box en GitHub con GitHub Desktop
 
-La carpeta `app` (dentro de *Documentos ▸ Craft Anything ▸ el-proyecto-se-llamara-ya*) ya es un
-repositorio de Git, todavía sin publicar. Estas instrucciones usan la app **GitHub Desktop**; sus
-botones aparecen aquí con su nombre en inglés y su traducción.
+La carpeta `app` (dentro de *Documentos ▸ Craft Anything ▸ YA! Box*) es el repositorio de Git de
+YA! Box, publicado en GitHub como **DTPCraft/YA-Box**. Estas instrucciones usan la app **GitHub
+Desktop**; sus botones aparecen aquí con su nombre en inglés y su traducción.
 
 **Qué se sube.** El código de YA! Box, el código de rclone (`engine/rclone`, unos 47 MB), los iconos,
-el README y los instaladores (`packaging` y el flujo `.github/workflows/build.yml`). El archivo
+las traducciones, el README, las guías y los instaladores (`packaging`, `mobile` y el flujo
+`.github/workflows/build.yml`). El archivo
 `.gitignore` deja fuera `target` (las compilaciones), `engine/bin` (los motores ya compilados),
 `.tools` (Go y sus descargas), las capturas de las pruebas y los archivos `.DS_Store`. Nada de fuera
 de `app` se sube (los registros de Craft Anything tampoco).
 
-## 1. Publicarlo por primera vez
+## 1. Publicarlo por primera vez (ya hecho)
+
+YA! Box ya está publicado (el primer cambio, «Inicio»). Si alguna vez hubiera que hacerlo en otro
+equipo:
 
 1. Abre GitHub Desktop y elige **File ▸ Add Local Repository…** (añadir repositorio local).
-2. Elige la carpeta `app` y pulsa **Add Repository**.
+2. Elige la carpeta `app` y pulsa **Add Repository**. Si GitHub Desktop no lo muestra, comprueba que
+   eliges la carpeta `app` (la que tiene `Cargo.toml`), no la de Craft Anything que la contiene.
 3. En **Changes** (cambios) verás todos los archivos. Abajo a la izquierda escribe un resumen, por
    ejemplo `YA! Box 0.1.0`, y pulsa **Commit to main** (guardar el cambio).
 4. Pulsa **Publish repository** (publicar). Como nombre escribe `YA-Box` y, en **Organization**,
@@ -36,11 +41,26 @@ procesador del equipo.
 
 | Trabajo | Instalador | Para |
 | --- | --- | --- |
-| macOS (Apple Silicon e Intel) · .dmg | `YA-Box-<versión>-macOS.dmg` | los Mac con macOS 11 o posterior |
+| macOS (Apple Silicon e Intel) · .dmg | `YA-Box-<versión>-macOS.dmg` | los Mac con macOS 13 o posterior |
 | Windows (x64 y ARM64) · instalador | `YA-Box-<versión>-Windows-Setup.exe` | PC con Windows 10 u 11 de 64 bits, Intel, AMD o ARM |
 | Linux (x64 y ARM64) · .deb | `yabox_<versión>_all.deb` | Debian, Ubuntu y derivados, en PC o en ARM |
+| Android (ARM64 y x64) · .apk | `YABox-<versión>-Android.apk` | teléfonos y tabletas con Android 8 o posterior |
+| iPhone y iPad · .ipa | `YABox-<versión>-iOS.ipa` | iPhone y iPad con iOS/iPadOS 15 o posterior (firma ad hoc: se instala con AltStore, Sideloadly o Xcode) |
 
-Cada trabajo también **prueba su instalador**: lo instala y comprueba que YA! Box y su motor arrancan.
+Cada trabajo también **prueba su instalador**: lo instala y comprueba que YA! Box y su motor arrancan
+(el de iPhone y iPad comprueba el paquete: procesador, motor dentro, versión, iconos y firma; el de
+Android, que lleve la app y el motor para los dos procesadores).
+
+**Secretos del repositorio** (**Settings ▸ Secrets and variables ▸ Actions ▸ New repository
+secret**), todos opcionales:
+
+- `YABOX_GOOGLE_CLIENT_ID`, `YABOX_GOOGLE_CLIENT_SECRET`, `YABOX_MICROSOFT_CLIENT_ID`… las claves de
+  YA! Box en cada servicio, para que los instaladores las lleven dentro y las páginas de inicio de
+  sesión digan «YA! Box». La lista completa y cómo conseguirlas:
+  [IDENTIDAD-ANTE-LOS-SERVICIOS.md](IDENTIDAD-ANTE-LOS-SERVICIOS.md).
+- `ANDROID_KEYSTORE_BASE64` y `ANDROID_KEYSTORE_PASSWORD`: una clave de firma permanente para el
+  .apk (la necesita Google Play y permite actualizar sin desinstalar). Sin ellos, cada compilación
+  firma con una clave de prueba nueva.
 
 1. En la página del repositorio, abre la pestaña **Actions**.
 2. Pulsa la ejecución más reciente de **Compilar**. La primera tarda bastante (compila también rclone);
@@ -77,10 +97,16 @@ copia el código de esa versión, se vuelve a compilar el motor y se prueba con
 
 ## Problemas frecuentes
 
-- **Windows: «Falta WinFsp»**: el instalador ofrece descargarlo; si no se pudo, YA! Box lo indica en
-  **Ajustes ▸ Discos** con un botón para descargarlo.
+- **Windows: «Falta WinFsp»**: el instalador ofrece descargarlo; si no se pudo, usa **Discos ▸
+  Instalar WinFsp** (también en la tarjeta «Cómo se montan» del modo Discos).
 - **Linux: no monta**: instala FUSE con `sudo apt install fuse3`.
-- **macOS: el disco aparece como «localhost»**: es el NFS del Mac; con macFUSE instalado y
-  **Ajustes ▸ Discos ▸ Montar con ▸ macFUSE**, aparece en `/Volumes` con su nombre.
+- **macOS: el disco aparece como «localhost»**: es el NFS del Mac. Instala macFUSE (**Discos ▸
+  Instalar macFUSE**) y el disco aparece en **Ubicaciones** del Finder, en el Escritorio con el icono
+  de su servicio y en Abrir y Guardar de todas las apps (**Discos ▸ Montar con ▸ Automático** o
+  **Como disco local**).
+- **Microsoft: AADSTS165000 al iniciar sesión**: cierra esa pestaña y pulsa **Reintentar** en YA! Box
+  (abre una sola pestaña nueva). Más en [IDENTIDAD-ANTE-LOS-SERVICIOS.md](IDENTIDAD-ANTE-LOS-SERVICIOS.md).
+- **Google: no deja conectar**: YA! Box necesita su propia clave de Google
+  ([IDENTIDAD-ANTE-LOS-SERVICIOS.md](IDENTIDAD-ANTE-LOS-SERVICIOS.md)).
 - **Archivos de más de 100 MB**: GitHub los rechaza. YA! Box no tiene ninguno; si aparece alguno,
   probablemente se coló algo de `target` o de `engine/bin`.

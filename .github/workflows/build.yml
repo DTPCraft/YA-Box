@@ -5,9 +5,17 @@ name: Compilar
 #   macOS    YA-Box-<versión>-macOS.dmg            Apple Silicon and Intel in one app
 #   Windows  YA-Box-<versión>-Windows-Setup.exe    x64 and ARM64 (offers WinFsp, which mounting needs)
 #   Linux    yabox_<versión>_all.deb              amd64 and arm64 (depends on fuse3)
+#   Android  YABox-<versión>-Android.apk          ARM64 and x64, the engine inside
+#   iPhone and iPad  YABox-<versión>-iOS.ipa      ARM64, the engine built into the app, with an
+#                                                 ad-hoc signature (AltStore, Sideloadly…)
 # Each installer is also tried: installed, checked that it chose the computer's processor, that
 # YA! Box starts and that its engine runs, then removed. A tag like v0.2.0 also publishes the
 # installers as a GitHub release, with SHA256SUMS.txt.
+#
+# YA! Box's own keys at each service (so their sign-in pages say «YA! Box»; see
+# IDENTIDAD-ANTE-LOS-SERVICIOS.md) come from the repository's secrets, when they are there:
+# Settings ▸ Secrets and variables ▸ Actions ▸ New repository secret, with the names below. Without
+# them YA! Box asks for the keys in Ajustes ▸ Identidad.
 
 on:
   push:
@@ -22,6 +30,20 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  YABOX_GOOGLE_CLIENT_ID: ${{ secrets.YABOX_GOOGLE_CLIENT_ID }}
+  YABOX_GOOGLE_CLIENT_SECRET: ${{ secrets.YABOX_GOOGLE_CLIENT_SECRET }}
+  YABOX_MICROSOFT_CLIENT_ID: ${{ secrets.YABOX_MICROSOFT_CLIENT_ID }}
+  YABOX_MICROSOFT_CLIENT_SECRET: ${{ secrets.YABOX_MICROSOFT_CLIENT_SECRET }}
+  YABOX_DROPBOX_CLIENT_ID: ${{ secrets.YABOX_DROPBOX_CLIENT_ID }}
+  YABOX_DROPBOX_CLIENT_SECRET: ${{ secrets.YABOX_DROPBOX_CLIENT_SECRET }}
+  YABOX_BOX_CLIENT_ID: ${{ secrets.YABOX_BOX_CLIENT_ID }}
+  YABOX_BOX_CLIENT_SECRET: ${{ secrets.YABOX_BOX_CLIENT_SECRET }}
+  YABOX_PCLOUD_CLIENT_ID: ${{ secrets.YABOX_PCLOUD_CLIENT_ID }}
+  YABOX_PCLOUD_CLIENT_SECRET: ${{ secrets.YABOX_PCLOUD_CLIENT_SECRET }}
+  YABOX_YANDEX_CLIENT_ID: ${{ secrets.YABOX_YANDEX_CLIENT_ID }}
+  YABOX_YANDEX_CLIENT_SECRET: ${{ secrets.YABOX_YANDEX_CLIENT_SECRET }}
+  YABOX_ZOHO_CLIENT_ID: ${{ secrets.YABOX_ZOHO_CLIENT_ID }}
+  YABOX_ZOHO_CLIENT_SECRET: ${{ secrets.YABOX_ZOHO_CLIENT_SECRET }}
 
 jobs:
   pruebas:
@@ -152,11 +174,103 @@ jobs:
           name: YA-Box-Linux
           path: target/dist/*.deb
 
+  ios:
+    name: iPhone y iPad · .ipa
+    # A Mac with Xcode, whose iPhone and iPad SDK builds the engine (as a library inside the app),
+    # the app, and signs it.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/rclone/go.mod
+          cache-dependency-path: engine/rclone/go.sum
+      - name: El motor para iPhone y iPad
+        run: sh engine/build-engine.sh ios
+      - name: Compilar la app y el .ipa
+        run: bash packaging/ios/build-ipa.sh
+      - name: Probar el .ipa
+        run: bash packaging/ios/check-ipa.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: YA-Box-iOS
+          path: target/dist/*.ipa
+
+  android:
+    name: Android (ARM64 y x64) · .apk
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/rclone/go.mod
+          cache-dependency-path: engine/rclone/go.sum
+      - name: cargo-apk
+        # The version that was checked to build YA! Box's APK.
+        run: cargo install cargo-apk --version 0.10.0 --locked
+      - name: Plataforma Android 34
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKM" ]; then yes | "$SDKM" "platforms;android-34" > /dev/null || true; fi
+      - name: El motor para ARM64 y x64
+        # With the Android NDK that GitHub's machine already has ($ANDROID_NDK_HOME).
+        run: |
+          sh engine/build-engine.sh android arm64
+          sh engine/build-engine.sh android amd64
+      - name: Clave de firma
+        # A release APK must be signed. With the secrets ANDROID_KEYSTORE_BASE64 and
+        # ANDROID_KEYSTORE_PASSWORD (a permanent key, needed for Google Play) it uses them;
+        # without them it makes a test key for this build.
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/yabox.keystore"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS"
+            PASS="$KEYSTORE_PASSWORD"
+          else
+            KEYTOOL="$(command -v keytool || echo "$JAVA_HOME/bin/keytool")"
+            "$KEYTOOL" -genkeypair -keystore "$KS" -alias yabox -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android -dname "CN=YA! Box, O=YA! Box, C=ES"
+            PASS=android
+          fi
+          echo "CARGO_APK_RELEASE_KEYSTORE=$KS" >> "$GITHUB_ENV"
+          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+      - name: Compilar el APK
+        # Without --target it builds every processor in mobile/Cargo.toml (ARM64 and x64) into
+        # one APK; Android installs the part for its own processor.
+        run: cargo apk build -p yabox-mobile --release
+      - name: Nombre con la versión y comprobación
+        run: |
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          mkdir -p target/dist
+          APK="target/dist/YABox-$VERSION-Android.apk"
+          cp target/release/apk/YABox.apk "$APK"
+          LIST="$(unzip -l "$APK")"
+          echo "$LIST"
+          for f in lib/arm64-v8a/libyabox_mobile.so lib/arm64-v8a/libyaboxengine.so lib/x86_64/libyabox_mobile.so lib/x86_64/libyaboxengine.so; do
+            echo "$LIST" | grep -F "$f" > /dev/null || { echo "Falta $f en el APK"; exit 1; }
+          done
+          echo "El APK lleva la app y el motor para ARM64 y x64."
+      - uses: actions/upload-artifact@v6
+        with:
+          name: YA-Box-Android
+          path: target/dist/*.apk
+
   publicar:
     name: Publicar la versión
     # Only for tags like v0.2.0 (GitHub Desktop: History, right-click a change, Create Tag…).
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [pruebas, macos, windows, linux]
+    needs: [pruebas, macos, windows, linux, ios, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

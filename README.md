@@ -2,12 +2,15 @@
 
 Tus nubes como discos de este equipo, y las herramientas para ordenarlas. YA! Box monta Google
 Drive, OneDrive, Box, Dropbox y el resto de servicios que ofrece CloudMounter (y muchos más) como
-discos locales que cualquier programa puede usar; compara y sincroniza carpetas en dos vías, busca
-duplicados entre todos tus discos, renombra archivos en masa e indexa su contenido para encontrar
-cualquier cosa al instante. Funciona en macOS, Windows y Linux, con el aspecto de la familia YA!
-(YA! Font, YA! Design), a la manera de Pixelmator Pro. Escrito en Rust (eframe/egui); su motor es
-[rclone](https://rclone.org), compilado desde su propio código fuente, que viaja con el proyecto en
-`engine/rclone`.
+discos locales que cualquier programa puede usar: aparecen en la barra lateral del Finder o del
+Explorador, en el Escritorio con el icono de su servicio y en las ventanas Abrir y Guardar de todas
+las apps. Compara y sincroniza carpetas en dos vías, busca duplicados entre todos tus discos,
+renombra archivos en masa e indexa su contenido para encontrar cualquier cosa al instante. Funciona
+en macOS, Windows y Linux, y en Android, iPhone y iPad (sin discos, que esos sistemas no dejan
+añadir, pero con todo lo demás), en 25 idiomas y con el aspecto de la familia YA! (YA! Font, YA!
+Design), a la manera de Pixelmator Pro. Escrito en Rust (eframe/egui); su motor está hecho con el
+código libre de [rclone](https://rclone.org) (licencia MIT), que viaja con el proyecto en
+`engine/rclone`. Ante los servicios y en toda la app, el nombre es siempre YA! Box.
 
 ## Servicios
 
@@ -18,21 +21,55 @@ cualquier cosa al instante. Funciona en macOS, Windows y Linux, con el aspecto d
 | Más con YA! Box | iCloud Drive, Google Fotos, Proton Drive, Yandex Disk, Azure Blob, Google Cloud Storage, carpetas compartidas SMB (NAS), Koofr, Jottacloud, HiDrive, Seafile, Zoho WorkDrive, carpetas de este equipo y **carpetas cifradas** (cifra en tu equipo lo que guardas en otra nube) |
 | Todos los del motor | más de 70: «Añadir nube ▸ Todos los servicios del motor» arma el formulario con las opciones de cada uno |
 
-Los servicios que inician sesión en el navegador (Google, Microsoft, Box, Dropbox, pCloud…) abren tu
-navegador: YA! Box nunca ve tu contraseña. Las conexiones se guardan en este equipo (`yabox.conf`).
+Los servicios que inician sesión en el navegador (Google, Microsoft, Box, Dropbox, pCloud…) abren
+**una sola pestaña** de tu navegador: YA! Box nunca ve tu contraseña. Si la página del servicio da un
+error (como el AADSTS165000 de Microsoft), **Reintentar** la cierra y abre una nueva y limpia, y
+**Copiar enlace** permite usar otro navegador. Las conexiones se guardan en este equipo
+(`yabox.conf`).
+
+## Identidad ante los servicios
+
+Cada página de inicio de sesión dice **«YA! Box»** cuando YA! Box usa sus propias claves en ese
+servicio (Google ya no acepta otras). Se consiguen gratis registrando YA! Box una vez en la consola
+de cada servicio: [IDENTIDAD-ANTE-LOS-SERVICIOS.md](IDENTIDAD-ANTE-LOS-SERVICIOS.md) lo explica paso
+a paso. Se ponen en **Ayuda ▸ Identidad de YA! Box…** o, para que los instaladores las lleven
+dentro, en los secretos del repositorio de GitHub. Además, cada petición del motor lleva el nombre
+«YA! Box/versión» y la página que aparece al terminar de iniciar sesión es la de YA! Box.
 
 ## Cómo se montan los discos
 
-| Sistema | Cómo | Qué hace falta |
-| --- | --- | --- |
-| macOS | con el NFS que trae el Mac (aparece en el Finder) o, si lo tienes, con macFUSE o FUSE-T (en `/Volumes`) | nada |
-| Windows | como una unidad (letra automática o la que elijas), local o de red | WinFsp, gratuito: el instalador lo ofrece |
-| Linux | con FUSE, en `~/YA! Box/<disco>` | el paquete `fuse3` (el .deb lo pide) |
+| Sistema | Cómo | Dónde aparecen | Qué hace falta |
+| --- | --- | --- | --- |
+| macOS | con **macFUSE** (o FUSE-T): un disco local en `/Volumes` | en **Ubicaciones** de la barra lateral del Finder, en el Escritorio con el icono del servicio y en Abrir y Guardar de todas las apps | macFUSE, gratuito: **Discos ▸ Instalar macFUSE** |
+| macOS sin macFUSE | con el NFS que trae el Mac, en `~/YA! Box/<disco>` | como servidor de red («localhost») | nada |
+| Windows | como unidad (letra automática o la que elijas), local o de red | en **Este equipo** y la barra del Explorador con el icono y el nombre del servicio, un acceso en el Escritorio y en Abrir y Guardar | WinFsp, gratuito: el instalador lo ofrece |
+| Linux | con FUSE, en `~/YA! Box/<disco>` | en el gestor de archivos y un lanzador con su icono en el Escritorio | el paquete `fuse3` (el .deb lo pide) |
 
-Con la caché **Completa** (la de serie) el disco se comporta como uno local: cualquier programa abre,
-edita y guarda en el sitio; lo que se usa se guarda en este equipo y se sube en segundo plano. Al
-cerrar la ventana los discos siguen montados (se puede cambiar en Ajustes) y **Montar los discos al
-iniciar sesión** los monta solo al entrar en tu cuenta.
+En el Mac, **Discos ▸ Montar con** elige entre Automático (macFUSE si está; si no, el NFS del Mac),
+Como disco local (macFUSE) o Como servidor (NFS del Mac). Con la caché **Completa** (la de serie) el disco se comporta como uno local: cualquier
+programa abre, edita y guarda en el sitio; lo que se usa se guarda en este equipo y se sube en
+segundo plano. Al cerrar la ventana los discos siguen montados y **Montar al iniciar sesión** los
+monta solo al entrar en tu cuenta (las dos cosas, en **Discos** o en la tarjeta «Escritorio y
+arranque»).
+
+## Menús y paneles
+
+Todos los comandos y opciones están en la barra de menús, cada uno en un solo sitio: **Archivo**
+(añadir nubes, carpetas y carpetas cifradas, importar), **Edición**, **Discos** (montar, expulsar,
+abrir, volver a iniciar sesión, quitar, montar con…, escritorio y arranque), **Herramientas**
+(duplicados, comparar, sincronizar, renombrar, índice), **Visualización** (modos, paneles,
+apariencia, idioma), **Ventana** y **Ayuda** (guía de identidad, licencias, acerca de). En macOS es
+la barra de menús del Mac; en Windows y Linux, la de la ventana. El botón de la izquierda de la barra
+superior muestra u oculta los paneles y su chevron elige cuáles, como en YA! Design.
+
+## Idiomas
+
+Los 25 de YA! Font, elegidos igual (**Ajustes ▸ Idioma**, cada uno con su nombre): English,
+Español, Français, Deutsch, Italiano, Português (Brasil), Nederlands, Svenska, Dansk, Norsk bokmål,
+Suomi, Polski, Čeština, Türkçe, Română, Magyar, Ελληνικά, Русский, Українська, Bahasa Indonesia,
+Tiếng Việt, 简体中文, 繁體中文, 日本語 y 한국어. Al empezar usa el del sistema. Las traducciones están en
+`assets/i18n/<código>.json` (del texto en español a su traducción; `strings.json` es la lista de
+textos).
 
 ## Modos
 
@@ -73,9 +110,11 @@ dos procesadores de ese sistema y, al instalarse, usa los del equipo.
 
 | Sistema | Instalador | Lleva |
 | --- | --- | --- |
-| macOS 11 o posterior | `YA-Box-<versión>-macOS.dmg` | Apple Silicon e Intel en una sola app |
+| macOS 13 o posterior | `YA-Box-<versión>-macOS.dmg` | Apple Silicon e Intel en una sola app |
 | Windows 10 y 11 (64 bits) | `YA-Box-<versión>-Windows-Setup.exe` | x64 y ARM64; ofrece instalar WinFsp |
 | Linux (Debian, Ubuntu y derivados) | `yabox_<versión>_all.deb` | amd64 y arm64 |
+| Android 8 o posterior | `YABox-<versión>-Android.apk` | ARM64 y x64, con el motor dentro |
+| iPhone y iPad con iOS/iPadOS 15 o posterior | `YABox-<versión>-iOS.ipa` | ARM64, con el motor dentro de la app; firma ad hoc (se instala con AltStore, Sideloadly o Xcode; la App Store pide la cuenta de desarrollador de Apple) |
 
 GitHub los crea en cada envío (ver [SUBIR-A-GITHUB.md](SUBIR-A-GITHUB.md)). Para crearlos en un
 ordenador, con el código descargado, en la carpeta del proyecto (el resultado queda en
@@ -86,6 +125,13 @@ ordenador, con el código descargado, en la carpeta del proyecto (el resultado q
 | macOS | Rust, Go y las herramientas de Xcode (`xcode-select --install`) | `packaging/macos/build-dmg.sh` |
 | Windows | Rust, Go, Visual Studio Build Tools con «Desarrollo para el escritorio con C++» y las herramientas de ARM64, e Inno Setup 6.3 o posterior (el script lo instala si falta) | `powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1` |
 | Linux | Rust, Go y `sudo apt install gcc-aarch64-linux-gnu` (o `gcc-x86-64-linux-gnu` en un equipo ARM) | `packaging/linux/build-deb.sh` |
+| Android | Rust, Go, el SDK y el NDK de Android (Android Studio) y Java para firmar | `packaging/android/build-apk.sh` |
+| iPhone y iPad | un Mac con Xcode, Rust y Go | `packaging/ios/build-ipa.sh` (y `packaging/ios/check-ipa.sh` para comprobarlo) |
+
+En Android el motor va como un programa más del paquete (`libyaboxengine.so`); en iPhone y iPad,
+que no dejan a una app arrancar programas, va como biblioteca dentro de la app
+(`engine/build-engine.sh ios`). En los dos, las descargas van a la carpeta de YA! Box que muestra la
+app Archivos.
 
 Cada script compila primero YA! Box y su motor para los dos procesadores; con `--no-build`
 (`-NoBuild` en Windows) usa los ya compilados. Para comprobar un instalador:
@@ -103,9 +149,11 @@ pulsa **Más información ▸ Ejecutar de todas formas**.
 | --- | --- | --- | --- |
 | Ajustes, conexiones e índice | `~/Library/Application Support/YA! Box` | `%APPDATA%\YA! Box` | `~/.local/share/YA! Box` |
 | Caché de los discos y registro del motor | `~/Library/Caches/YA! Box` | `%LOCALAPPDATA%\YA! Box\Cache` | `~/.cache/yabox` |
-| Discos montados | `~/YA! Box/<disco>` (NFS) o `/Volumes` (macFUSE) | letras de unidad | `~/YA! Box/<disco>` |
+| Discos montados | `/Volumes` (macFUSE) o `~/YA! Box/<disco>` (NFS) | letras de unidad | `~/YA! Box/<disco>` |
 
-`YABOX_HOME` lleva todo a otra carpeta (pruebas, copia portátil).
+En iPhone y iPad todo queda dentro de la app (las descargas, en su carpeta Documentos, que la app
+Archivos muestra como «YA! Box»); en Android, en el almacenamiento de la app (las descargas, en
+`Android/data/app.yabox/files`). `YABOX_HOME` lleva todo a otra carpeta (pruebas, copia portátil).
 
 ## Seguridad
 
@@ -118,7 +166,8 @@ equipo antes de subirlos.
 ## El motor (rclone)
 
 `engine/rclone` es una copia del código fuente de rclone (versión en `engine/rclone/VERSION`)
-tomada de <https://github.com/rclone/rclone>. YA! Box lo compila como `yabox-engine`
+tomada de <https://github.com/rclone/rclone>, con la página de fin de inicio de sesión cambiada a la
+de YA! Box (`lib/oauthutil/oauthutil.go`). YA! Box lo compila como `yabox-engine`
 (`engine/build-engine.sh`) y lo lleva junto a su programa; ver [engine/README.md](engine/README.md)
 para actualizarlo.
 
@@ -126,22 +175,28 @@ para actualizarlo.
 
 | Carpeta o archivo | Qué hay |
 | --- | --- |
-| `src/app.rs`, `src/shell.rs` | el estado de la app y la ventana (barra, tira de discos, tarjetas) |
+| `src/lib.rs`, `src/main.rs` | la app entera es una biblioteca: el programa de escritorio, el de iPhone y iPad y el paquete de Android (`mobile/`) la comparten |
+| `src/app.rs`, `src/shell.rs` | el estado de la app y la ventana (barra superior con el drawer, paneles, tarjetas) |
+| `src/menus.rs` | la barra de menús (la del Mac y la de la ventana) y sus atajos |
 | `src/ui_*.rs` | cada modo: discos, explorar, sincronizar, duplicados, renombrar, índice, añadir nube, ajustes |
-| `src/engine.rs` | arranca el motor y habla con él |
-| `src/mounts.rs` | cómo se monta en cada sistema |
+| `src/engine.rs` | arranca el motor y habla con él (en iPhone y iPad, dentro de la app) |
+| `src/mounts.rs`, `src/desktop.rs` | cómo se monta en cada sistema; los iconos de cada disco en el Escritorio y en el Explorador |
+| `src/identity.rs` | las claves de YA! Box en cada servicio |
+| `src/i18n.rs`, `assets/i18n/` | los 25 idiomas |
 | `src/index.rs`, `src/textx.rs` | el índice y el texto de los documentos |
 | `src/dupes.rs`, `src/rename.rs`, `src/syncpairs.rs` | duplicados, renombrado y sincronización |
 | `src/providers.rs` | el catálogo de servicios |
 | `src/theme.rs`, `src/icons.rs` | el aspecto de la familia YA! y los iconos |
-| `engine/` | el motor: el código de rclone y el script que lo compila |
-| `assets/` | el icono de la app (`yabox-icon.svg`, y `icons-app` para los instaladores) y los iconos de la interfaz |
-| `packaging/`, `.github/workflows/build.yml` | los instaladores y la compilación automática en GitHub |
+| `engine/` | el motor: el código de rclone, las cabeceras de FUSE y el script que lo compila |
+| `assets/` | el icono de la app (`yabox-icon.svg`, y `icons-app` para los instaladores), los iconos de la interfaz y las traducciones |
+| `mobile/` | el paquete de Android (con su icono en `mobile/res`) |
+| `packaging/`, `.github/workflows/build.yml` | los instaladores (macOS, Windows, Linux, Android, iOS) y la compilación automática en GitHub |
 
 ## Licencias
 
 rclone es software libre con licencia MIT (`engine/rclone/COPYING`); los iconos de la interfaz son
 de [Lucide](https://lucide.dev) (licencia ISC, `assets/icons/LICENSE-lucide.txt`) más algunos propios
-dibujados con el mismo trazo. YA! Box muestra las dos en **Ajustes ▸ Licencias**. La licencia de
-YA! Box la elige su autor antes de publicar el repositorio. Los nombres de los servicios son de sus
-dueños; YA! Box no usa sus logotipos.
+dibujados con el mismo trazo; las cabeceras de FUSE de `engine/fuse-headers` son LGPL 2.1. YA! Box
+las muestra en **Ayuda ▸ Licencias de terceros…**. La licencia de YA! Box la elige su autor. Los
+nombres de los servicios son de sus dueños; YA! Box no usa sus logotipos (cada disco lleva un icono
+propio con el color del servicio).

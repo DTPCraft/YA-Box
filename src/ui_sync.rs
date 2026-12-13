@@ -3,8 +3,8 @@
 //! copying what is new.
 
 use crate::app::{App, Confirm, ConfirmAction};
-use crate::i18n::{t, ts};
-use crate::syncpairs::{Conflict, Diff, Side, SyncMode, SyncPair};
+use crate::i18n::{t, tf};
+use crate::syncpairs::{Conflict, Diff, Side, SyncMode};
 use crate::theme::{self, Tip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -39,8 +39,8 @@ impl App {
             let hint = if side.remote.is_empty() { t("Carpeta de este equipo", "A folder of this computer") } else { t("Carpeta (vacío: todo el disco)", "Folder (empty: the whole disk)") };
             let w = if side.remote.is_empty() { ui.available_width() - 70.0 } else { ui.available_width() };
             theme::text_field(ui, &mut side.path, hint, w, false);
-            if side.remote.is_empty() && ui.button(t("Elegir…", "Choose…")).clicked() {
-                if let Some(p) = rfd::FileDialog::new().pick_folder() {
+            if side.remote.is_empty() && crate::mounts::HAS_FILE_DIALOGS && ui.button(t("Elegir…", "Choose…")).clicked() {
+                if let Some(p) = crate::pick::folder(None) {
                     side.path = p.display().to_string();
                 }
             }
@@ -62,7 +62,7 @@ impl App {
             }
             crate::icons::paint(ui, if p.mode == SyncMode::TwoWay { "arrow-right-left" } else { "arrow-right" }, Rect::from_center_size(Pos2::new(r.left() + 16.0, r.center().y), Vec2::splat(15.0)), pal.accent);
             ui.painter().text(Pos2::new(r.left() + 32.0, r.top() + 13.0), Align2::LEFT_CENTER, &p.name, FontId::proportional(13.0), pal.ink);
-            let sub = if p.last_run > 0 { ts(format!("{} · {}", p.mode.label(), crate::fmtx::ago(p.last_run)), format!("{} · {}", p.mode.label(), crate::fmtx::ago(p.last_run))) } else { p.mode.label().to_string() };
+            let sub = if p.last_run > 0 { format!("{} · {}", p.mode.label(), crate::fmtx::ago(p.last_run)) } else { p.mode.label().to_string() };
             ui.painter().text(Pos2::new(r.left() + 32.0, r.top() + 28.0), Align2::LEFT_CENTER, sub, FontId::proportional(11.0), pal.muted);
             if resp.clicked() {
                 pick = Some(i);
@@ -76,13 +76,7 @@ impl App {
             }
         }
         if theme::tool_button(ui, &pal, "plus", t("Nuevo par", "New pair"), t("Dos carpetas que quieres mantener iguales", "Two folders you want to keep alike")).clicked() {
-            let first = self.settings.drives.first().map(|d| d.remote.clone()).unwrap_or_default();
-            let n = self.settings.pairs.len() + 1;
-            self.settings.pairs.push(SyncPair { name: ts(format!("Par {n}"), format!("Pair {n}")), a: Side { remote: String::new(), path: String::new() }, b: Side { remote: first, path: String::new() }, ..Default::default() });
-            self.sync.selected = self.settings.pairs.len() - 1;
-            self.sync.results.clear();
-            self.sync.compared = None;
-            self.save();
+            self.new_pair();
         }
         let i = self.sync.selected;
         let Some(mut pair) = self.settings.pairs.get(i).cloned() else {
@@ -146,7 +140,7 @@ impl App {
                         SyncMode::Mirror => t("B quedará exactamente igual que A: lo que no esté en A se borrará de B.", "B will end up exactly like A: what isn't in A will be deleted from B."),
                         SyncMode::Copy => t("Se copia a B lo nuevo o cambiado en A. No se borra nada.", "What is new or changed in A is copied to B. Nothing is deleted."),
                     };
-                    self.confirm = Some(Confirm { title: ts(format!("¿Sincronizar «{}»?", pair.name), format!("Sync «{}»?", pair.name)), body: body.into(), button: t("Sincronizar", "Sync").into(), danger: pair.mode == SyncMode::Mirror, action: ConfirmAction::Sync(i) });
+                    self.confirm = Some(Confirm { title: tf("¿Sincronizar «{}»?", "Sync «{}»?", &[&pair.name]), body: body.into(), button: t("Sincronizar", "Sync").into(), danger: pair.mode == SyncMode::Mirror, action: ConfirmAction::Sync(i) });
                 }
             }
         });
@@ -190,7 +184,7 @@ impl App {
                 ui.label(egui::RichText::new(format!("A: {}   ·   B: {}", pair.a.fs(), pair.b.fs())).size(11.5).color(pal.muted));
             });
             if !pair.last_result.is_empty() {
-                ui.label(egui::RichText::new(ts(format!("Última vez: {} ({})", pair.last_result, crate::fmtx::ago(pair.last_run)), format!("Last time: {} ({})", pair.last_result, crate::fmtx::ago(pair.last_run)))).size(11.0).color(pal.muted));
+                ui.label(egui::RichText::new(tf("Última vez: {} ({})", "Last time: {} ({})", &[&pair.last_result, &crate::fmtx::ago(pair.last_run)])).size(11.0).color(pal.muted));
             }
             ui.add_space(8.0);
             if self.sync.compared != Some(self.sync.selected) {
@@ -209,7 +203,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let all = self.sync.results.len();
                 let on = self.sync.filter.is_none();
-                if chip(ui, &pal, &ts(format!("Todo {all}"), format!("All {all}")), pal.muted, on).clicked() {
+                if chip(ui, &pal, &tf("Todo {}", "All {}", &[&all]), pal.muted, on).clicked() {
                     self.sync.filter = None;
                 }
                 for k in kinds {

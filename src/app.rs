@@ -4,7 +4,7 @@
 //! files.
 
 use crate::engine::Rc;
-use crate::i18n::{t, ts};
+use crate::i18n::{t, tf};
 use crate::index::{DriveIndex, FileKind};
 use crate::model::{DriveCfg, Look, Settings};
 use crate::theme::{self, Pal};
@@ -103,6 +103,10 @@ pub enum Msg {
     Compare(Result<Vec<(crate::syncpairs::Diff, String)>, String>),
     SyncDone(usize, Result<String, String>),
     Toast(String, bool),
+    /// A page to open in the browser (a sign-in, on phones and tablets).
+    OpenUrl(String),
+    /// The sign-in page shown inside YA! Box (iPhone and iPad) is no longer needed.
+    CloseBrowser,
     OpDone { refresh: bool, result: Result<String, String> },
     Link(Result<String, String>),
 }
@@ -125,6 +129,13 @@ pub struct Toast {
     pub text: String,
     pub error: bool,
     pub until: f64,
+}
+
+/// The small windows of the YA! Box and Ayuda menus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Info {
+    About,
+    Licences,
 }
 
 /// A question before doing something that can't be undone.
@@ -248,9 +259,16 @@ pub struct App {
     pub shot_started: Option<f64>,
     pub shot_requested: bool,
     pub shot_asked_at: f64,
+    /// The frame (and the time) the test picture's mode was opened at: the picture waits for its
+    /// windows to finish appearing.
+    pub shot_mode_frame: Option<u64>,
+    pub shot_mode_time: Option<f64>,
     pub shot_image: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     pub top_search: String,
-    pub settings_checked_at: f64,
+    pub info: Option<Info>,
+    /// The Mac's own menu bar.
+    #[cfg(target_os = "macos")]
+    pub native_menu: Option<crate::menus::NativeMenu>,
 }
 
 pub fn system_dark(ctx: &egui::Context) -> bool {
@@ -259,7 +277,11 @@ pub fn system_dark(ctx: &egui::Context) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, screenshot: Option<PathBuf>) -> App {
-        let settings = Settings::load();
+        let mut settings = Settings::load();
+        // The login item as the system has it (it may have been removed by hand).
+        if crate::mounts::CAN_MOUNT {
+            settings.start_at_login = crate::autostart::is_on();
+        }
         crate::i18n::set(settings.lang.unwrap_or_else(crate::i18n::Lang::system));
         theme::install_fonts(&cc.egui_ctx);
         let dark = match settings.look {
@@ -322,15 +344,20 @@ impl App {
             shot_started: None,
             shot_requested: false,
             shot_asked_at: 0.0,
+            shot_mode_frame: None,
+            shot_mode_time: None,
             shot_image: Arc::new(Mutex::new(None)),
             top_search: String::new(),
-            settings_checked_at: -10.0,
+            info: None,
+            #[cfg(target_os = "macos")]
+            native_menu: Some(crate::menus::NativeMenu::install(&cc.egui_ctx)),
             settings,
         }
     }
 
     pub fn toast(&mut self, text: impl Into<String>, error: bool) {
-        self.toasts.push(Toast { text: text.into(), error, until: 0.0 });
+        // The engine's own words speak of YA! Box.
+        self.toasts.push(Toast { text: crate::identity::brand(&text.into()), error, until: 0.0 });
     }
 
     pub fn save(&self) {
@@ -396,6 +423,7 @@ impl App {
                 // Test pictures of each mode (YABOX_SHOT_MODE=browse|sync|dupes|rename|index).
                 if self.screenshot.is_some() {
                     self.shot_mode_actions();
+                    self.shot_mode_frame = Some(self.frame);
                 }
                 // The disks marked «Montar al iniciar», once per start (never for test pictures).
                 if !self.mounted_once && self.screenshot.is_none() {
@@ -447,21 +475,30 @@ impl App {
                     Ok(mp) => {
                         e.mounted = Some(mp.clone());
                         e.error = None;
-                        self.toast(ts(format!("{label} montado en {mp}"), format!("{label} mounted on {mp}")), false);
+                        // Its icon and name in the system's lists, its shortcut on the desktop.
+                        if let Some(d) = self.drive(&r).cloned() {
+                            let (mp2, desk) = (mp.clone(), self.settings.desktop_icons);
+                            std::thread::spawn(move || crate::desktop::on_mounted(&d, &mp2, desk));
+                        }
+                        self.toast(tf("{} montado en {}", "{} mounted on {}", &[&label, &mp]), false);
                     }
                     Err(err) => {
                         e.error = Some(err.clone());
-                        self.toast(ts(format!("No se pudo montar {label}: {err}"), format!("Couldn't mount {label}: {err}")), true);
+                        self.toast(tf("No se pudo montar {}: {}", "Couldn't mount {}: {}", &[&label, &err]), true);
                     }
                 }
             }
             Msg::Unmounted(r, res) => {
+                let d = self.drive(&r).cloned();
                 let e = self.rt.entry(r).or_default();
                 e.busy = None;
                 match res {
                     Ok(()) => {
                         if let Some(mp) = e.mounted.take() {
                             crate::mounts::tidy(&mp);
+                            if let Some(d) = d {
+                                std::thread::spawn(move || crate::desktop::on_unmounted(&d, &mp));
+                            }
                         }
                     }
                     Err(err) => e.error = Some(err),
@@ -514,7 +551,7 @@ impl App {
                         let n = ix.files;
                         self.indexes.insert(r, ix);
                         self.index_ui.key = "\u{1}".into();
-                        self.toast(ts(format!("Índice de {label}: {} archivos", crate::fmtx::count(n)), format!("{label} indexed: {} files", crate::fmtx::count(n))), false);
+                        self.toast(tf("Índice de {}: {} archivos", "{} indexed: {} files", &[&label, &crate::fmtx::count(n)]), false);
                     }
                     Err(e) => self.toast(e, true),
                 }
@@ -557,9 +594,8 @@ impl App {
                     }
                 }
                 self.dupes.groups.retain(|g| g.files.iter().filter(|f| !f.gone).count() > 1);
-                let es = format!("{ok} archivos quitados{}", if bad > 0 { format!(", {bad} con error") } else { String::new() });
-                let en = format!("{ok} files removed{}", if bad > 0 { format!(", {bad} failed") } else { String::new() });
-                self.toast(ts(es, en), bad > 0);
+                let msg = if bad > 0 { tf("{} archivos quitados, {} con error", "{} files removed, {} failed", &[&ok, &bad]) } else { tf("{} archivos quitados", "{} files removed", &[&ok]) };
+                self.toast(msg, bad > 0);
             }
             Msg::RenameFiles { key, result } => {
                 self.ren.loading = false;
@@ -595,7 +631,7 @@ impl App {
                 self.ren.running = None;
                 self.ren.undo = undo;
                 self.ren.loaded = None;
-                self.toast(ts(format!("{n} archivos renombrados"), format!("{n} files renamed")), false);
+                self.toast(tf("{} archivos renombrados", "{} files renamed", &[&n]), false);
                 let r = self.ren.remote.clone();
                 self.refresh_index_soon(&r);
             }
@@ -629,7 +665,7 @@ impl App {
                 self.save();
                 match res {
                     Ok(s) => {
-                        let msg = if dry { ts(format!("Simulación: {s}"), format!("Dry run: {s}")) } else { ts(format!("Sincronizado: {s}"), format!("Synced: {s}")) };
+                        let msg = if dry { tf("Simulación: {}", "Dry run: {}", &[&s]) } else { tf("Sincronizado: {}", "Synced: {}", &[&s]) };
                         self.toast(msg, false);
                         self.compare_pair(i);
                     }
@@ -640,6 +676,8 @@ impl App {
                 }
             }
             Msg::Toast(text, err) => self.toast(text, err),
+            Msg::OpenUrl(url) => crate::mounts::open_url(&url),
+            Msg::CloseBrowser => crate::mounts::close_browser(),
             Msg::OpDone { refresh, result } => {
                 match result {
                     Ok(s) => {
@@ -656,7 +694,7 @@ impl App {
             Msg::Link(res) => match res {
                 Ok(url) => {
                     self.tx.ctx.copy_text(url.clone());
-                    self.toast(ts(format!("Enlace copiado: {url}"), format!("Link copied: {url}")), false);
+                    self.toast(tf("Enlace copiado: {}", "Link copied: {}", &[&url]), false);
                 }
                 Err(e) => self.toast(e, true),
             },
@@ -852,8 +890,8 @@ impl App {
             let progress = move |p: crate::index::Progress| {
                 let s = match p {
                     crate::index::Progress::Listing => t("Leyendo la lista de archivos…", "Reading the list of files…").to_string(),
-                    crate::index::Progress::Listed(n) => ts(format!("{} elementos", crate::fmtx::count(n)), format!("{} items", crate::fmtx::count(n))),
-                    crate::index::Progress::Reading { done, total } => ts(format!("Leyendo documentos {done}/{total}"), format!("Reading documents {done}/{total}")),
+                    crate::index::Progress::Listed(n) => tf("{} elementos", "{} items", &[&crate::fmtx::count(n)]),
+                    crate::index::Progress::Reading { done, total } => tf("Leyendo documentos {}/{}", "Reading documents {}/{}", &[&done, &total]),
                 };
                 tx2.send(Msg::IndexProgress(r2.clone(), s));
             };
@@ -907,7 +945,7 @@ impl App {
             let refs: Vec<&DriveIndex> = indexes.iter().collect();
             let tx2 = tx.clone();
             let res = crate::dupes::find(rc.as_ref(), &refs, crit, min, kind, &cancel, &move |e| match e {
-                crate::dupes::Event::Fingerprinting { done, total } => tx2.send(Msg::DupesProgress(ts(format!("Calculando huellas {done}/{total}"), format!("Fingerprinting {done}/{total}")))),
+                crate::dupes::Event::Fingerprinting { done, total } => tx2.send(Msg::DupesProgress(tf("Calculando huellas {}/{}", "Fingerprinting {}/{}", &[&done, &total]))),
             });
             tx.send(Msg::DupesDone(res));
         });
@@ -944,6 +982,36 @@ impl App {
         }) {
             self.sync.running = None;
         }
+    }
+
+    /// «Mostrar los discos en el Escritorio» changed: each mounted disk's shortcut is made or removed.
+    pub fn refresh_desktop_icons(&self) {
+        let on = self.settings.desktop_icons;
+        for d in &self.settings.drives {
+            if let Some(mp) = self.rt(&d.remote).mounted {
+                let d = d.clone();
+                std::thread::spawn(move || {
+                    crate::desktop::on_unmounted(&d, &mp);
+                    crate::desktop::on_mounted(&d, &mp, on);
+                });
+            }
+        }
+    }
+
+    /// A new pair of folders to compare and sync, chosen in its card.
+    pub fn new_pair(&mut self) {
+        let first = self.settings.drives.first().map(|d| d.remote.clone()).unwrap_or_default();
+        let n = self.settings.pairs.len() + 1;
+        self.settings.pairs.push(crate::syncpairs::SyncPair {
+            name: tf("Par {}", "Pair {}", &[&n]),
+            a: crate::syncpairs::Side { remote: String::new(), path: String::new() },
+            b: crate::syncpairs::Side { remote: first, path: String::new() },
+            ..Default::default()
+        });
+        self.sync.selected = self.settings.pairs.len() - 1;
+        self.sync.results.clear();
+        self.sync.compared = None;
+        self.save();
     }
 
     pub fn remove_drive(&mut self, remote: &str) {

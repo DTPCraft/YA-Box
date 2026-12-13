@@ -3,7 +3,7 @@
 //! done in the cloud itself, with the last batch undoable.
 
 use crate::app::{App, Confirm, ConfirmAction, Msg};
-use crate::i18n::{t, ts};
+use crate::i18n::{t, tf};
 use crate::rename::{CaseMode, ExtMode, Rule, RuleItem, Status};
 use crate::theme::{self, Tip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Sense, Vec2};
@@ -152,7 +152,7 @@ impl App {
             theme::form_row(ui, &pal, t("Carpeta", "Folder"), 64.0, |ui| {
                 theme::text_field(ui, &mut self.ren.folder, t("(la raíz)", "(the top)"), ui.available_width(), false);
             });
-            if self.browse.remote == self.ren.remote && !self.browse.path.is_empty() && self.browse.path != self.ren.folder && ui.small_button(ts(format!("Usar «{}» de Explorar", self.browse.path), format!("Use «{}» from Browse", self.browse.path))).clicked() {
+            if self.browse.remote == self.ren.remote && !self.browse.path.is_empty() && self.browse.path != self.ren.folder && ui.small_button(tf("Usar «{}» de Explorar", "Use «{}» from Browse", &[&self.browse.path])).clicked() {
                 self.ren.folder = self.browse.path.clone();
             }
             theme::checkbox(ui, &mut self.ren.recursive, t("Incluir subcarpetas", "Include subfolders"));
@@ -188,7 +188,7 @@ impl App {
                         if i + 1 < n && theme::icon_button(ui, &pal, "arrow-down", 20.0, false, t("Bajar", "Down")).clicked() {
                             swap = Some((i, i + 1));
                         }
-                        if i > 0 && theme::icon_button(ui, &pal, "arrow-up", 20.0, false, t("Subir", "Up")).clicked() {
+                        if i > 0 && theme::icon_button(ui, &pal, "arrow-up", 20.0, false, t("Mover arriba", "Move up")).clicked() {
                             swap = Some((i, i - 1));
                         }
                     });
@@ -244,9 +244,9 @@ impl App {
             let clashes = self.ren.plan.iter().filter(|p| p.status == Status::Clash || p.status == Status::Invalid).count();
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(t("Vista previa", "Preview")).font(theme::semibold(15.0)).color(pal.ink));
-                ui.label(egui::RichText::new(format!("{} · {}", crate::fmtx::files(self.ren.plan.len()), ts(format!("{} cambian", crate::fmtx::count(changing)), format!("{} change", crate::fmtx::count(changing))))).size(12.0).color(pal.muted));
+                ui.label(egui::RichText::new(format!("{} · {}", crate::fmtx::files(self.ren.plan.len()), tf("{} cambian", "{} change", &[&crate::fmtx::count(changing)]))).size(12.0).color(pal.muted));
                 if clashes > 0 {
-                    ui.label(egui::RichText::new(ts(format!("{clashes} con conflicto (se saltan)"), format!("{clashes} clash (skipped)"))).size(12.0).color(pal.danger));
+                    ui.label(egui::RichText::new(tf("{} con conflicto (se saltan)", "{} clash (skipped)", &[&clashes])).size(12.0).color(pal.danger));
                 }
             });
             if let Some(e) = &self.ren.error {
@@ -305,13 +305,13 @@ impl App {
         theme::section(ui, &pal, "apply", t("Aplicar", "Apply"), t("Los nombres cambian en la nube misma, sin descargar nada. Los conflictos se saltan.", "Names change in the cloud itself, without downloading anything. Clashes are skipped."), |ui| {
             match self.ren.running {
                 Some((done, total)) => {
-                    ui.label(egui::RichText::new(ts(format!("Renombrando {done}/{total}…"), format!("Renaming {done}/{total}…"))).size(12.5).color(pal.ink));
+                    ui.label(egui::RichText::new(tf("Renombrando {}/{}…", "Renaming {}/{}…", &[&done, &total])).size(12.5).color(pal.ink));
                     theme::bar(ui, &pal, ui.available_width(), done as f32 / total.max(1) as f32, pal.accent);
                 }
                 None => {
-                    let label = ts(format!("Renombrar {} archivos", crate::fmtx::count(changing)), format!("Rename {} files", crate::fmtx::count(changing)));
+                    let label = tf("Renombrar {} archivos", "Rename {} files", &[&crate::fmtx::count(changing)]);
                     if theme::primary_button(ui, &pal, &label, changing > 0 && self.rc.is_some()).clicked() {
-                        self.confirm = Some(Confirm { title: ts(format!("¿Renombrar {changing} archivos?"), format!("Rename {changing} files?")), body: t("Podrás deshacerlo después con «Deshacer el último renombrado».", "You can undo it afterwards with «Undo the last rename».").into(), button: t("Renombrar", "Rename").into(), danger: false, action: ConfirmAction::Rename });
+                        self.confirm = Some(Confirm { title: tf("¿Renombrar {} archivos?", "Rename {} files?", &[&changing]), body: t("Podrás deshacerlo después con «Deshacer el último renombrado».", "You can undo it afterwards with «Undo the last rename».").into(), button: t("Renombrar", "Rename").into(), danger: false, action: ConfirmAction::Rename });
                     }
                     if !self.ren.undo.is_empty() && theme::tool_button(ui, &pal, "undo-2", t("Deshacer el último renombrado", "Undo the last rename"), "").clicked() {
                         self.undo_rename();
@@ -352,7 +352,7 @@ impl App {
         let n = undo.len();
         self.work(move |rc, tx| {
             let errors = crate::rename::undo(&rc, &undo);
-            let res = if errors == 0 { Ok(ts(format!("Deshecho: {n} nombres restaurados"), format!("Undone: {n} names restored"))) } else { Err(ts(format!("{errors} nombres no se pudieron restaurar"), format!("{errors} names couldn't be restored"))) };
+            let res = if errors == 0 { Ok(tf("Deshecho: {} nombres restaurados", "Undone: {} names restored", &[&n])) } else { Err(tf("{} nombres no se pudieron restaurar", "{} names couldn't be restored", &[&errors])) };
             tx.send(Msg::OpDone { refresh: false, result: res });
         });
         self.ren.loaded = None;

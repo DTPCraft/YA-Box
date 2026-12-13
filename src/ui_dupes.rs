@@ -5,7 +5,7 @@
 
 use crate::app::{App, Confirm, ConfirmAction, Msg};
 use crate::dupes::{Criterion, Keep};
-use crate::i18n::{t, ts};
+use crate::i18n::{t, tf};
 use crate::index::FileKind;
 use crate::theme::{self, Tip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -22,8 +22,8 @@ impl App {
                 let mut on = self.dupes.scope.contains(&d.remote);
                 let ix = self.indexes.get(&d.remote).map(|i| crate::fmtx::count(i.files));
                 let label = match ix {
-                    Some(n) => ts(format!("{} ({} archivos)", d.label, n), format!("{} ({} files)", d.label, n)),
-                    None => ts(format!("{} (sin índice)", d.label), format!("{} (not indexed)", d.label)),
+                    Some(n) => tf("{} ({} archivos)", "{} ({} files)", &[&d.label, &n]),
+                    None => tf("{} (sin índice)", "{} (not indexed)", &[&d.label]),
                 };
                 if theme::checkbox(ui, &mut on, label).changed() {
                     if on {
@@ -109,8 +109,8 @@ impl App {
             let wasted: i64 = self.dupes.groups.iter().map(|g| g.wasted()).sum();
             let files: usize = self.dupes.groups.iter().map(|g| g.files.len()).sum();
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(ts(format!("{} grupos · {} archivos", crate::fmtx::count(self.dupes.groups.len()), crate::fmtx::count(files)), format!("{} groups · {} files", crate::fmtx::count(self.dupes.groups.len()), crate::fmtx::count(files)))).font(theme::semibold(14.0)).color(pal.ink));
-                ui.label(egui::RichText::new(ts(format!("{} repetidos", crate::fmtx::size(wasted)), format!("{} repeated", crate::fmtx::size(wasted)))).size(12.5).color(pal.warn));
+                ui.label(egui::RichText::new(tf("{} grupos · {} archivos", "{} groups · {} files", &[&crate::fmtx::count(self.dupes.groups.len()), &crate::fmtx::count(files)])).font(theme::semibold(14.0)).color(pal.ink));
+                ui.label(egui::RichText::new(tf("{} repetidos", "{} repeated", &[&crate::fmtx::size(wasted)])).size(12.5).color(pal.warn));
             });
             ui.add_space(6.0);
             let w = ui.available_width();
@@ -125,7 +125,7 @@ impl App {
                     let kind = crate::index::kind_of(&name, false);
                     crate::icons::paint(ui, kind.icon(), Rect::from_center_size(Pos2::new(hr.left() + 10.0, hr.center().y), Vec2::splat(15.0)), pal.accent);
                     ui.painter().text(Pos2::new(hr.left() + 24.0, hr.center().y), Align2::LEFT_CENTER, &name, theme::semibold(12.5), pal.ink);
-                    ui.painter().text(Pos2::new(hr.right() - 4.0, hr.center().y), Align2::RIGHT_CENTER, ts(format!("{n} copias · {}", crate::fmtx::size(size)), format!("{n} copies · {}", crate::fmtx::size(size))), FontId::proportional(11.5), pal.muted);
+                    ui.painter().text(Pos2::new(hr.right() - 4.0, hr.center().y), Align2::RIGHT_CENTER, tf("{} copias · {}", "{} copies · {}", &[&n, &crate::fmtx::size(size)]), FontId::proportional(11.5), pal.muted);
                     for fi in 0..n {
                         let f = self.dupes.groups[gi].files[fi].clone();
                         if f.gone {
@@ -157,7 +157,8 @@ impl App {
                     ui.add_space(4.0);
                 }
                 if groups > 500 {
-                    ui.label(egui::RichText::new(ts(format!("…y {} grupos más (se quitan también al eliminar los marcados).", groups - 500), format!("…and {} more groups (also removed when deleting the marked ones).", groups - 500))).size(11.5).color(pal.muted));
+                    let more = groups - 500;
+                    ui.label(egui::RichText::new(tf("…y {} grupos más (se quitan también al eliminar los marcados).", "…and {} more groups (also removed when deleting the marked ones).", &[&more])).size(11.5).color(pal.muted));
                 }
             });
         });
@@ -181,17 +182,17 @@ impl App {
             }
         });
         theme::section(ui, &pal, "free", t("Liberar espacio", "Free up space"), "", |ui| {
-            ui.label(egui::RichText::new(ts(format!("{} marcados · {}", crate::fmtx::count(marked.len()), crate::fmtx::size(bytes)), format!("{} marked · {}", crate::fmtx::count(marked.len()), crate::fmtx::size(bytes)))).size(13.0).color(pal.ink));
+            ui.label(egui::RichText::new(tf("{} marcados · {}", "{} marked · {}", &[&crate::fmtx::count(marked.len()), &crate::fmtx::size(bytes)])).size(13.0).color(pal.ink));
             ui.add_space(4.0);
             let any = !marked.is_empty() && self.dupes.running.is_none();
             ui.add_enabled_ui(any, |ui| {
                 if theme::tool_button(ui, &pal, "folder", t("Mover a «YA! Box Duplicados»", "Move to «YA! Box Duplicates»"), t("Los aparta en una carpeta de su mismo disco, para revisarlos antes de borrar", "Sets them aside in a folder of the same disk, to review them before deleting")).clicked() {
-                    self.confirm = Some(Confirm { title: ts(format!("¿Mover {} archivos?", marked.len()), format!("Move {} files?", marked.len())), body: t("Cada archivo va a la carpeta «YA! Box Duplicados» de su disco, con su ruta.", "Each file goes to the «YA! Box Duplicates» folder of its disk, with its path.").into(), button: t("Mover", "Move").into(), danger: false, action: ConfirmAction::MoveDupes });
+                    self.confirm = Some(Confirm { title: tf("¿Mover {} archivos?", "Move {} files?", &[&marked.len()]), body: t("Cada archivo va a la carpeta «YA! Box Duplicados» de su disco, con su ruta.", "Each file goes to the «YA! Box Duplicates» folder of its disk, with its path.").into(), button: t("Mover", "Move").into(), danger: false, action: ConfirmAction::MoveDupes });
                 }
                 ui.add_space(2.0);
                 if crate::shell::danger_button(ui, &pal, t("Eliminar los marcados", "Delete the marked ones")).clicked() {
                     self.confirm = Some(Confirm {
-                        title: ts(format!("¿Eliminar {} archivos ({})?", marked.len(), crate::fmtx::size(bytes)), format!("Delete {} files ({})?", marked.len(), crate::fmtx::size(bytes))),
+                        title: tf("¿Eliminar {} archivos ({})?", "Delete {} files ({})?", &[&marked.len(), &crate::fmtx::size(bytes)]),
                         body: t("Google Drive, OneDrive, Box y Dropbox los guardan en su papelera; en otros servicios se borran para siempre.", "Google Drive, OneDrive, Box and Dropbox keep them in their trash; on other services they are deleted for good.").into(),
                         button: t("Eliminar", "Delete").into(),
                         danger: true,

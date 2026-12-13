@@ -1,15 +1,13 @@
-//! Ajustes: language and look, what happens when the window closes, opening at login, how the
-//! disks mount on this system (and what it needs), and the engine.
+//! Ajustes: language and look, YA! Box's identity at each service (its own keys, so the sign-in
+//! pages say «YA! Box»), and the engine. How disks mount is in the Discos menu and its options
+//! card; nothing is set in two places.
 
 use crate::app::{App, Msg};
-use crate::i18n::{t, ts, Lang};
-use crate::model::{Look, MountMethod};
+use crate::i18n::{t, tf, Lang};
+use crate::model::Look;
 use crate::theme::{self, Tip};
-use eframe::egui::{self, Stroke, Vec2};
+use eframe::egui::{self, Stroke};
 use serde_json::json;
-
-const LICENSE_RCLONE: &str = include_str!("../engine/rclone/COPYING");
-const LICENSE_LUCIDE: &str = include_str!("../assets/icons/LICENSE-lucide.txt");
 
 impl App {
     pub fn settings_ui(&mut self, ctx: &egui::Context) {
@@ -17,15 +15,10 @@ impl App {
             return;
         }
         let pal = self.pal;
-        // What the system really has (the login item may have been removed by hand).
-        if ctx.input(|i| i.time) - self.settings_checked_at > 5.0 {
-            self.settings_checked_at = ctx.input(|i| i.time);
-            self.settings.start_at_login = crate::autostart::is_on();
-        }
         let before = serde_json::to_string(&self.settings).unwrap_or_default();
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::unique("settings")).backdrop_color(egui::Color32::from_black_alpha(120)).frame(egui::Frame::NONE.fill(pal.card).corner_radius(14).stroke(Stroke::new(1.0, pal.line)).inner_margin(egui::Margin::same(20))).show(ctx, |ui| {
-            ui.set_width(540.0);
+            ui.set_width(600.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(t("Ajustes", "Settings")).font(theme::semibold(17.0)).color(pal.ink));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -35,83 +28,37 @@ impl App {
                 });
             });
             ui.add_space(6.0);
-            egui::ScrollArea::vertical().max_height(520.0).auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(560.0).auto_shrink([false, true]).show(ui, |ui| {
                 let lw = 150.0;
                 theme::section(ui, &pal, "s-general", t("General", "General"), "", |ui| {
+                    // As YA! Font chooses it: every language by its own name, in one list.
                     theme::form_row(ui, &pal, t("Idioma", "Language"), lw, |ui| {
                         let mut lang = self.settings.lang.unwrap_or_else(crate::i18n::current);
-                        if theme::segmented(ui, &pal, &mut lang, &[(Lang::Es, "Español"), (Lang::En, "English")], 200.0) {
+                        let before = lang;
+                        theme::combo("language").selected_text(lang.name()).width(240.0).height(320.0).show_ui(ui, |ui| {
+                            for (i, l) in crate::i18n::LANGS.iter().enumerate() {
+                                ui.selectable_value(&mut lang, Lang(i), l.name);
+                            }
+                        });
+                        if lang != before {
                             self.settings.lang = Some(lang);
                             crate::i18n::set(lang);
                         }
                     });
+                    ui.label(egui::RichText::new(t("El idioma de los menús, los mensajes y los avisos de YA! Box.", "The language of YA! Box's menus, messages and notices.")).size(11.0).color(pal.muted));
                     theme::form_row(ui, &pal, t("Apariencia", "Appearance"), lw, |ui| {
                         theme::segmented(ui, &pal, &mut self.settings.look, &[(Look::System, t("Sistema", "System")), (Look::Dark, t("Oscura", "Dark")), (Look::Light, t("Clara", "Light"))], 240.0);
                     });
-                    theme::checkbox(ui, &mut self.settings.keep_mounted, t("Al cerrar la ventana, dejar los discos montados", "When the window closes, keep the disks mounted")).tip(t("El motor sigue funcionando en segundo plano para que los discos sigan disponibles", "The engine keeps running in the background so the disks stay available"));
-                    let mut login = self.settings.start_at_login;
-                    if theme::checkbox(ui, &mut login, t("Montar los discos al iniciar sesión", "Mount the disks at login")).tip(t("Monta los discos marcados «Montar al iniciar» cuando entras en tu cuenta", "Mounts the disks marked «Mount at start» when you log in")).changed() {
-                        match crate::autostart::set(login) {
-                            Ok(()) => self.settings.start_at_login = login,
-                            Err(e) => self.toast(e, true),
-                        }
-                    }
                 });
-                theme::section(ui, &pal, "s-mount", t("Discos", "Disks"), t("Cómo se montan las nubes como discos en este sistema.", "How clouds mount as disks on this system."), |ui| {
-                    if cfg!(target_os = "macos") {
-                        theme::form_row(ui, &pal, t("Montar con", "Mount with"), lw, |ui| {
-                            theme::segmented(ui, &pal, &mut self.settings.mount_method, &[(MountMethod::Auto, t("Automático", "Automatic")), (MountMethod::Nfs, "NFS"), (MountMethod::Fuse, "macFUSE")], 260.0);
-                        });
-                        ui.label(egui::RichText::new(t("NFS viene con el Mac: no hay que instalar nada. macFUSE (o FUSE-T) monta en /Volumes como cualquier disco, si lo tienes instalado.", "NFS comes with the Mac: nothing to install. macFUSE (or FUSE-T) mounts in /Volumes like any disk, if you have it installed.")).size(11.0).color(pal.muted));
-                        let state = format!("macFUSE: {} · FUSE-T: {}", if self.caps.macfuse { t("instalado", "installed") } else { t("no", "no") }, if self.caps.fuset { t("instalado", "installed") } else { t("no", "no") });
-                        ui.label(egui::RichText::new(state).size(11.0).color(pal.muted));
-                    } else if cfg!(windows) {
-                        let ok = self.caps.winfsp;
-                        theme::status_dot(ui, if ok { pal.ok } else { pal.warn }, if ok { t("WinFsp instalado: las nubes se montan como unidades", "WinFsp installed: clouds mount as drives") } else { t("Falta WinFsp para montar unidades", "WinFsp is needed to mount drives") }, &pal);
-                        if !ok && theme::tool_button(ui, &pal, "download", t("Descargar WinFsp", "Download WinFsp"), "").clicked() {
-                            crate::mounts::open_url("https://winfsp.dev/rel/");
-                        }
-                    } else {
-                        let ok = self.caps.fusermount;
-                        theme::status_dot(ui, if ok { pal.ok } else { pal.warn }, if ok { t("FUSE listo", "FUSE ready") } else { t("Falta FUSE: sudo apt install fuse3", "FUSE is missing: sudo apt install fuse3") }, &pal);
-                    }
-                    ui.label(egui::RichText::new(ts(format!("Carpeta de los discos: {}", crate::paths::mount_root().display()), format!("Disks folder: {}", crate::paths::mount_root().display()))).size(11.0).color(pal.muted));
-                });
-                theme::section(ui, &pal, "s-engine", t("Motor", "Engine"), t("rclone, compilado desde su código fuente (engine/rclone).", "rclone, built from its source code (engine/rclone)."), |ui| {
-                    let v = if self.engine_version.is_empty() { "—".into() } else { self.engine_version.clone() };
-                    theme::form_row(ui, &pal, t("Versión", "Version"), lw, |ui| ui.label(egui::RichText::new(v).monospace().size(11.5)));
-                    if let Some(rc) = &self.rc {
-                        let prog = crate::engine::program_path(rc).display().to_string();
-                        theme::form_row(ui, &pal, t("Programa", "Program"), lw, |ui| theme::path_label(ui, &pal, &prog));
-                    }
+                self.identity_section(ui);
+                theme::section(ui, &pal, "s-engine", t("Motor", "Engine"), t("El motor de YA! Box, que trabaja en segundo plano.", "YA! Box's engine, which works in the background."), |ui| {
+                    let v = if self.engine_version.is_empty() { "—".into() } else { self.engine_version.split('-').next().unwrap_or("").trim_start_matches('v').to_string() };
+                    theme::form_row(ui, &pal, t("Versión", "Version"), lw, |ui| ui.label(egui::RichText::new(format!("YA! Box {} · {}", env!("CARGO_PKG_VERSION"), v)).size(11.5)));
                     let conf = crate::paths::engine_config().display().to_string();
                     theme::form_row(ui, &pal, t("Conexiones", "Connections"), lw, |ui| theme::path_label(ui, &pal, &conf));
-                    ui.horizontal_wrapped(|ui| {
-                        if theme::tool_button(ui, &pal, "file-text", t("Ver el registro", "Show the log"), "").clicked() {
-                            crate::mounts::open_folder(&crate::paths::engine_log().display().to_string());
-                        }
-                        if theme::tool_button(ui, &pal, "download", t("Importar de rclone…", "Import from rclone…"), t("Trae las conexiones de un rclone.conf que ya tengas", "Brings the connections of an rclone.conf you already have")).clicked() {
-                            self.import_rclone_conf();
-                        }
-                    });
+                    let cache = crate::paths::cache_dir().display().to_string();
+                    theme::form_row(ui, &pal, t("Caché", "Cache"), lw, |ui| theme::path_label(ui, &pal, &cache));
                 });
-                // The licences of what YA! Box carries inside (rclone's MIT asks for its notice in
-                // every copy, the program included).
-                let key = egui::Id::unique(("section", "s-licences"));
-                if ui.data(|d| d.get_temp::<bool>(key)).is_none() {
-                    ui.data_mut(|d| d.insert_temp(key, false));
-                }
-                theme::section(ui, &pal, "s-licences", t("Licencias", "Licences"), t("El software libre que YA! Box lleva dentro.", "The free software YA! Box carries inside."), |ui| {
-                    for (name, text) in [("rclone — MIT", LICENSE_RCLONE), ("Lucide — ISC", LICENSE_LUCIDE)] {
-                        ui.label(egui::RichText::new(name).font(theme::semibold(12.0)).color(pal.ink));
-                        egui::ScrollArea::vertical().id_salt(name).max_height(120.0).show(ui, |ui| {
-                            ui.label(egui::RichText::new(text).monospace().size(10.0).color(pal.muted));
-                        });
-                        ui.add_space(4.0);
-                    }
-                });
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(format!("YA! Box {} · rclone (MIT) · iconos Lucide (ISC)", env!("CARGO_PKG_VERSION"))).size(10.5).color(pal.faint));
             });
         });
         if modal.should_close() || close {
@@ -121,14 +68,92 @@ impl App {
         if after != before {
             self.save();
         }
-        let _ = Vec2::ZERO;
     }
 
-    /// Brings the connections of an existing rclone.conf into YA! Box (those not already here).
-    fn import_rclone_conf(&mut self) {
+    /// YA! Box's own keys at each service that signs in in the browser: where to register YA!
+    /// Box, the address to give, and the two fields for the keys.
+    fn identity_section(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        theme::section(
+            ui,
+            &pal,
+            "s-identity",
+            t("Identidad de YA! Box ante los servicios", "YA! Box's identity at the services"),
+            t(
+                "Con sus propias claves, la página de inicio de sesión de cada servicio dice «YA! Box». Se consiguen gratis registrando YA! Box una vez en la consola de cada servicio (Ayuda ▸ Cómo presentar YA! Box ante cada servicio).",
+                "With its own keys, each service's sign-in page says «YA! Box». They're free: register YA! Box once at each service's console (Help ▸ How to introduce YA! Box to each service).",
+            ),
+            |ui| {
+                ui.label(egui::RichText::new(t("Regístrala como «YA! Box» con la dirección de vuelta indicada y pega aquí el ID y el secreto de cliente.", "Register it as «YA! Box» with the return address shown and paste its client ID and secret here.")).size(11.0).color(pal.muted));
+                ui.add_space(4.0);
+                let mut shown_google = false;
+                for s in crate::identity::SERVICES {
+                    let google = s.backend.starts_with("google") || s.backend == "drive";
+                    if google && shown_google {
+                        continue;
+                    }
+                    let key = if google { "drive".to_string() } else { s.backend.to_string() };
+                    let name = if google { "Google (Drive, Fotos, Cloud Storage)" } else { s.name };
+                    shown_google |= google;
+                    let built_in = crate::identity::keys_for(&crate::model::Settings::default(), s.backend).is_some();
+                    let mut k = self.settings.identity.get(&key).cloned().unwrap_or_default();
+                    let before = k.clone();
+                    theme::section_frame(&pal).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(name).font(theme::semibold(12.5)).color(pal.ink));
+                            let state = if !k.client_id.trim().is_empty() {
+                                (t("con clave propia", "with its own key"), pal.ok)
+                            } else if built_in {
+                                (t("clave incluida al compilar", "key built in"), pal.ok)
+                            } else {
+                                (t("sin clave propia", "without its own key"), pal.warn)
+                            };
+                            ui.label(egui::RichText::new(state.0).size(11.0).color(state.1));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button(t("Abrir consola", "Open console")).on_hover_text(s.console).clicked() {
+                                    crate::mounts::open_url(s.console);
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(t("Dirección de vuelta:", "Return address:")).size(11.0).color(pal.muted));
+                            ui.label(egui::RichText::new(s.redirect).monospace().size(11.0).color(pal.ink));
+                            if ui.small_button(t("Copiar", "Copy")).clicked() {
+                                ui.ctx().copy_text(s.redirect.to_string());
+                            }
+                        });
+                        theme::form_row(ui, &pal, t("ID de cliente", "Client ID"), 110.0, |ui| {
+                            theme::text_field(ui, &mut k.client_id, "", ui.available_width(), false);
+                        });
+                        theme::form_row(ui, &pal, t("Secreto", "Secret"), 110.0, |ui| {
+                            theme::text_field(ui, &mut k.client_secret, "", ui.available_width(), true).tip(t("Algunos servicios no lo piden (déjalo vacío)", "Some services don't ask for it (leave it empty)"));
+                        });
+                    });
+                    ui.add_space(3.0);
+                    if k != before {
+                        if k.client_id.trim().is_empty() && k.client_secret.trim().is_empty() {
+                            self.settings.identity.remove(&key);
+                        } else {
+                            self.settings.identity.insert(key, k);
+                        }
+                    }
+                }
+                ui.label(egui::RichText::new(t("Los discos ya conectados siguen con la clave con la que se conectaron: usa Discos ▸ Volver a iniciar sesión para pasarlos a la nueva.", "Disks already connected keep the key they were connected with: use Disks ▸ Sign in again to move them to the new one.")).size(11.0).color(pal.muted));
+            },
+        );
+    }
+
+    /// Brings the connections of an existing engine settings file (rclone.conf) into YA! Box
+    /// (those not already here).
+    pub fn import_rclone_conf(&mut self) {
         let start = crate::paths::home().join(".config/rclone");
-        let Some(path) = rfd::FileDialog::new().set_directory(start).add_filter("rclone.conf", &["conf"]).pick_file() else { return };
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Some(path) = crate::pick::conf_file(start) else { return };
+        self.import_conf_file(&path);
+    }
+
+    pub fn import_conf_file(&mut self, path: &std::path::Path) {
+        let Ok(text) = std::fs::read_to_string(path) else {
             self.toast(t("No se pudo leer el archivo.", "Couldn't read the file."), true);
             return;
         };
@@ -157,17 +182,10 @@ impl App {
                     ok += 1;
                 }
             }
-            tx.send(Msg::OpDone { refresh: false, result: Ok(ts(format!("{ok} conexiones importadas"), format!("{ok} connections imported"))) });
-        });
-        // The new disks appear when the engine's list is read again.
-        let tx = self.tx.clone();
-        let rc = self.rc.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            if let Some(rc) = rc {
-                let r = rc.call("config/dump", json!({})).map(|v| v.as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default());
-                tx.send(Msg::Remotes(r));
-            }
+            tx.send(Msg::OpDone { refresh: false, result: Ok(tf("{} conexiones importadas", "{} connections imported", &[&ok])) });
+            // The new disks appear when the engine's list is read again.
+            let r = rc.call("config/dump", json!({})).map(|v| v.as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.get("type").and_then(|t| t.as_str()).unwrap_or("").to_string())).collect::<Vec<_>>()).unwrap_or_default());
+            tx.send(Msg::Remotes(r));
         });
     }
 }

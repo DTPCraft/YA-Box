@@ -3,7 +3,7 @@
 //! index holds.
 
 use crate::app::{App, Mode};
-use crate::i18n::{t, ts};
+use crate::i18n::{t, tf};
 use crate::index::{kind_of, DriveIndex, FileKind};
 use crate::theme::{self, Tip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Vec2};
@@ -39,7 +39,7 @@ impl App {
                         ui.label(egui::RichText::new(&d.label).size(12.5).color(pal.ink));
                         let sub = match (&busy, info) {
                             (Some(b), _) => b.clone(),
-                            (None, Some((n, at))) => ts(format!("{} archivos · {}", crate::fmtx::count(n), crate::fmtx::ago(at)), format!("{} files · {}", crate::fmtx::count(n), crate::fmtx::ago(at))),
+                            (None, Some((n, at))) => tf("{} archivos · {}", "{} files · {}", &[&crate::fmtx::count(n), &crate::fmtx::ago(at)]),
                             (None, None) => t("Sin indexar", "Not indexed").into(),
                         };
                         ui.label(egui::RichText::new(sub).size(11.0).color(pal.muted));
@@ -100,7 +100,7 @@ impl App {
             theme::capsule_track(ui.painter(), sr, &pal);
             crate::icons::paint(ui, "search", Rect::from_center_size(Pos2::new(sr.left() + 20.0, sr.center().y), Vec2::splat(16.0)), pal.muted);
             let inner = Rect::from_min_max(Pos2::new(sr.left() + 38.0, sr.top() + 8.0), Pos2::new(sr.right() - 14.0, sr.bottom() - 6.0));
-            let resp = ui.put(inner, egui::TextEdit::singleline(&mut self.index_ui.query).hint_text(t("Busca por nombre, carpeta o contenido en todos tus discos", "Search by name, folder or contents on all your disks")).frame(egui::Frame::NONE).font(FontId::proportional(15.0)).margin(egui::Margin::ZERO));
+            let resp = ui.put(inner, egui::TextEdit::singleline(&mut self.index_ui.query).id(egui::Id::unique("index-search")).hint_text(t("Busca por nombre, carpeta o contenido en todos tus discos", "Search by name, folder or contents on all your disks")).frame(egui::Frame::NONE).font(FontId::proportional(15.0)).margin(egui::Margin::ZERO));
             if resp.changed() {
                 self.top_search = self.index_ui.query.clone();
             }
@@ -115,7 +115,7 @@ impl App {
                 });
                 return;
             }
-            ui.label(egui::RichText::new(ts(format!("{} resultados", crate::fmtx::count(self.index_ui.total)), format!("{} results", crate::fmtx::count(self.index_ui.total)))).size(12.0).color(pal.muted));
+            ui.label(egui::RichText::new(tf("{} resultados", "{} results", &[&crate::fmtx::count(self.index_ui.total)])).size(12.0).color(pal.muted));
             ui.add_space(4.0);
             let hits = self.index_ui.hits.clone();
             let w = ui.available_width();

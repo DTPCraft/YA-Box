@@ -4,7 +4,7 @@
 //! the service allows it), shares a public link and deletes.
 
 use crate::app::{App, Confirm, ConfirmAction, Msg};
-use crate::i18n::{t, ts};
+use crate::i18n::{t, tf};
 use crate::index::kind_of;
 use crate::theme::{self, Tip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -173,7 +173,7 @@ impl App {
             if act(ui, "trash-2", t("Eliminar", "Delete"), any) {
                 let n = sel.len();
                 self.confirm = Some(Confirm {
-                    title: ts(format!("¿Eliminar {n} elementos de {label}?"), format!("Delete {n} items from {label}?")),
+                    title: tf("¿Eliminar {} elementos de {}?", "Delete {} items from {}?", &[&n, &label]),
                     body: t("Las carpetas se borran con todo lo que tienen. Algunos servicios (Google Drive, OneDrive, Box, Dropbox) los guardan en su papelera.", "Folders are deleted with everything in them. Some services (Google Drive, OneDrive, Box, Dropbox) keep them in their trash.").into(),
                     button: t("Eliminar", "Delete").into(),
                     danger: true,
@@ -310,7 +310,8 @@ impl App {
             let src_fs = self.browse_fs().unwrap_or_default();
             let sel: Vec<(String, bool)> = self.browse.items.iter().filter(|e| self.browse.selected.contains(&e.p)).map(|e| (e.p.clone(), e.d)).collect();
             let n = sel.len();
-            self.toast(ts(format!("{} {n} elementos… (el progreso aparece en Actividad)", if mv { "Moviendo" } else { "Copiando" }), format!("{} {n} items… (progress shows in Activity)", if mv { "Moving" } else { "Copying" })), false);
+            let msg = if mv { tf("Moviendo {} elementos… (el progreso aparece en Actividad)", "Moving {} items… (progress shows in Activity)", &[&n]) } else { tf("Copiando {} elementos… (el progreso aparece en Actividad)", "Copying {} items… (progress shows in Activity)", &[&n]) };
+            self.toast(msg, false);
             self.work(move |rc, tx| {
                 let cancel = AtomicBool::new(false);
                 let mut errors = vec![];
@@ -328,7 +329,7 @@ impl App {
                         errors.push(format!("{name}: {e}"));
                     }
                 }
-                let res = if errors.is_empty() { Ok(ts(format!("{n} elementos listos en el destino"), format!("{n} items done at the destination"))) } else { Err(errors.join("\n")) };
+                let res = if errors.is_empty() { Ok(tf("{} elementos listos en el destino", "{} items done at the destination", &[&n])) } else { Err(errors.join("\n")) };
                 tx.send(Msg::OpDone { refresh: mv, result: res });
             });
         }
@@ -363,17 +364,17 @@ impl App {
                 }
             }
             let n = items.len() - errors.len();
-            let res = if errors.is_empty() { Ok(ts(format!("{n} elementos eliminados"), format!("{n} items deleted"))) } else { Err(errors.join("\n")) };
+            let res = if errors.is_empty() { Ok(tf("{} elementos eliminados", "{} items deleted", &[&n])) } else { Err(errors.join("\n")) };
             tx.send(Msg::OpDone { refresh: true, result: res });
         });
     }
 
-    fn upload(&mut self) {
+    pub fn upload(&mut self) {
         let Some(fs) = self.browse_fs() else { return };
-        let Some(files) = rfd::FileDialog::new().set_title(t("Subir a YA! Box", "Upload to YA! Box")).pick_files() else { return };
+        let Some(files) = crate::pick::files(t("Subir a YA! Box", "Upload to YA! Box")) else { return };
         let path = self.browse.path.clone();
         let n = files.len();
-        self.toast(ts(format!("Subiendo {n} archivos… (el progreso aparece en Actividad)"), format!("Uploading {n} files… (progress shows in Activity)")), false);
+        self.toast(tf("Subiendo {} archivos… (el progreso aparece en Actividad)", "Uploading {} files… (progress shows in Activity)", &[&n]), false);
         self.work(move |rc, tx| {
             let cancel = AtomicBool::new(false);
             let mut errors = vec![];
@@ -385,16 +386,16 @@ impl App {
                     errors.push(format!("{name}: {e}"));
                 }
             }
-            let res = if errors.is_empty() { Ok(ts(format!("{n} archivos subidos"), format!("{n} files uploaded"))) } else { Err(errors.join("\n")) };
+            let res = if errors.is_empty() { Ok(tf("{} archivos subidos", "{} files uploaded", &[&n])) } else { Err(errors.join("\n")) };
             tx.send(Msg::OpDone { refresh: true, result: res });
         });
     }
 
     fn download(&mut self, sel: Vec<(String, bool)>) {
         let Some(fs) = self.browse_fs() else { return };
-        let Some(dir) = rfd::FileDialog::new().set_title(t("Descargar en…", "Download to…")).pick_folder() else { return };
+        let Some(dir) = crate::pick::folder(Some(t("Descargar en…", "Download to…"))) else { return };
         let n = sel.len();
-        self.toast(ts(format!("Descargando {n} elementos…"), format!("Downloading {n} items…")), false);
+        self.toast(tf("Descargando {} elementos…", "Downloading {} items…", &[&n]), false);
         self.work(move |rc, tx| {
             let cancel = AtomicBool::new(false);
             let local = dir.display().to_string();
@@ -410,7 +411,7 @@ impl App {
                     errors.push(format!("{name}: {e}"));
                 }
             }
-            let res = if errors.is_empty() { Ok(ts(format!("{n} elementos descargados en {local}"), format!("{n} items downloaded to {local}"))) } else { Err(errors.join("\n")) };
+            let res = if errors.is_empty() { Ok(tf("{} elementos descargados en {}", "{} items downloaded to {}", &[&n, &local])) } else { Err(errors.join("\n")) };
             tx.send(Msg::OpDone { refresh: false, result: res });
         });
     }

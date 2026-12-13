@@ -1,0 +1,53 @@
+[package]
+name = "yabox-mobile"
+version = "0.1.0"
+edition = "2021"
+description = "YA! Box para Android (la app entera está en la biblioteca yabox)"
+publish = false
+
+# Android loads the app as a shared library with an `android_main` entry point.
+[lib]
+name = "yabox_mobile"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+yabox = { path = ".." }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "android-native-activity"] }
+
+[package.metadata.android]
+package = "app.yabox"
+apk_name = "YABox"
+# ARM64 phones and tablets, and Intel/AMD (x86_64) devices and emulators.
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+# The launcher icon (YA! Box's, at each screen density; `YABox --write-icons` draws them).
+resources = "res"
+# The engine for each processor (engine/build-engine.sh android arm64|amd64): a program named
+# like a library, libyaboxengine.so, so Android installs it where an app may run programs.
+runtime_libs = "../engine/bin/android"
+
+[package.metadata.android.sdk]
+# Android 8 (2017) or newer.
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "YA! Box"
+icon = "@mipmap/ic_launcher"
+# Full screen, without the system's status bar over YA! Box's top bar.
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+# The engine must be a real file on the phone (not read from inside the APK) to be started.
+extract_native_libs = true
+
+[package.metadata.android.application.activity]
+orientation = "unspecified"
+config_changes = "orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+
+# The clouds are on the internet (and YA! Box talks to its engine on the phone itself).
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"

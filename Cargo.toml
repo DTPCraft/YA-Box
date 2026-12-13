@@ -10,12 +10,25 @@ build = "build.rs"
 # The installers (one per system, each with both processors inside) are made by the scripts in
 # packaging/ and by .github/workflows/build.yml; README.md, «Instaladores». The engine (rclone,
 # built from engine/rclone) is made by engine/build-engine.sh and travels beside the program.
+# The whole app is a library, so the desktop program, the iPhone and iPad app and the Android
+# package (mobile/) share it.
+[workspace]
+# The root package is a member on its own; listing "." here too makes cargo-apk (the Android
+# packager) stop with "Did not expect a `[workspace]`".
+members = ["mobile"]
+default-members = ["."]
+
+[lib]
+name = "yabox"
+path = "src/lib.rs"
+
 [[bin]]
 name = "YABox"
 path = "src/main.rs"
 
 [dependencies]
-eframe = "0.37"
+# Drawn with wgpu (Metal, Vulkan, Direct3D 12, OpenGL ES) on every system; the rest per system below.
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "links", "wgpu"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -26,13 +39,40 @@ regex = "1"
 # The text inside Word, LibreOffice and PowerPoint files, for the index of contents.
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-# Desktop only: the system's file windows.
+# Desktop: the system's file windows, the clipboard, the system's fonts and the window library's
+# defaults.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.18"
+eframe = { version = "0.37", default-features = false, features = ["clipboard", "system_fonts"] }
+winit = { version = "0.30" }
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wayland", "x11"] }
+
+# Screen readers (Android gets them with the game-activity backend only).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit"] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+
+# Android: the activity, and Java's own calls (opening the browser for a sign-in).
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
+jni = "0.21"
+ndk-context = "0.1"
+
+# iPhone and iPad: the sign-in page inside YA! Box (Safari's own view), so its engine keeps
+# running while the person signs in.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The window library eframe uses (same version), for opening without taking focus (--screenshot).
 winit = { version = "0.30", default-features = false }
+# The Mac's own menu bar (NSMenu), as the Human Interface Guidelines ask (YA! Design's too).
+muda = { version = "0.21", default-features = false }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

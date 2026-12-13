@@ -3,7 +3,7 @@
 //! configuration questions, asked here in plain words); at the end, it mounts as a disk.
 
 use crate::app::{App, Msg};
-use crate::i18n::{t, ts};
+use crate::i18n::{t, tf};
 use crate::model::DriveCfg;
 use crate::providers::{Group, Kind, Provider, ALL};
 use crate::theme::{self, Tip};
@@ -42,6 +42,14 @@ pub struct Wizard {
     pub reconnect: bool,
     pub status: String,
     pub created: bool,
+    /// The engine's step that starts the sign-in in the browser (to start it again cleanly).
+    pub signin_state: String,
+    /// «Reintentar» was pressed: the sign-in in progress is stopped and started again.
+    pub restart: bool,
+    /// Keys typed for this service when YA! Box has none of its own yet (Google).
+    pub keys: crate::identity::Keys,
+    /// Ask every question of the engine instead of taking the usual answers (SharePoint, shared drives…).
+    pub advanced: bool,
 }
 
 impl Wizard {
@@ -54,7 +62,7 @@ impl Wizard {
 
     fn display_name(&self) -> String {
         if let Some(p) = self.provider {
-            return p.name.to_string();
+            return p.label().to_string();
         }
         crate::providers::backend_name(&self.backend())
     }
@@ -76,8 +84,24 @@ fn question_title(name: &str) -> Option<&'static str> {
         "config_mountpoint" => t("Elige la carpeta", "Choose the folder"),
         "config_device" => t("Elige el dispositivo", "Choose the device"),
         "config_root_folder_id" => t("Carpeta raíz", "Root folder"),
+        "config_shared_client_id" => t("Google necesita la clave de YA! Box", "Google needs YA! Box's key"),
+        "client_id" | "config_client_id" => t("ID de cliente de YA! Box", "YA! Box's client ID"),
+        "client_secret" | "config_client_secret" => t("Secreto de cliente de YA! Box", "YA! Box's client secret"),
         _ => return None,
     })
+}
+
+/// The usual answer to an engine's question, given without asking (the person signs in and the
+/// disk is ready, as CloudMounter does): OneDrive's own drive, no Google shared drive.
+fn usual_answer(name: &str, option: &Value) -> Option<String> {
+    let default = || option.get("DefaultStr").and_then(|d| d.as_str()).map(str::to_string).or_else(|| option.get("Default").and_then(|d| d.as_str()).map(str::to_string));
+    match name {
+        "config_type" => Some("onedrive".into()),
+        "config_driveid" => default().filter(|d| !d.is_empty()).or_else(|| option.get("Examples").and_then(|e| e.as_array()).and_then(|a| a.first()).and_then(|x| x.get("Value")).and_then(|v| v.as_str()).map(str::to_string)),
+        "config_drive_ok" => Some("true".into()),
+        "config_change_team_drive" => Some("false".into()),
+        _ => None,
+    }
 }
 
 impl App {
@@ -100,6 +124,10 @@ impl App {
             reconnect: false,
             status: String::new(),
             created: false,
+            signin_state: String::new(),
+            restart: false,
+            keys: Default::default(),
+            advanced: false,
         };
         match id {
             Some("*") => {
@@ -128,10 +156,10 @@ impl App {
             }
         }
         let taken: Vec<String> = self.settings.drives.iter().map(|d| d.label.clone()).collect();
-        let mut label = p.name.to_string();
+        let mut label = p.label().to_string();
         let mut n = 2;
         while taken.iter().any(|x| x == &label) {
-            label = format!("{} {n}", p.name);
+            label = format!("{} {n}", p.label());
             n += 1;
         }
         w.label = label;
@@ -190,7 +218,7 @@ impl App {
                     w.values.get(f.key).cloned().unwrap_or_default()
                 };
                 if f.required && v.trim().is_empty() {
-                    w.error = Some(ts(format!("Falta «{}».", t(f.es, f.en)), format!("«{}» is missing.", t(f.es, f.en))));
+                    w.error = Some(tf("Falta «{}».", "«{}» is missing.", &[&t(f.es, f.en)]));
                     return;
                 }
                 if !v.trim().is_empty() {
@@ -211,6 +239,17 @@ impl App {
         if w.label.trim().is_empty() {
             w.error = Some(t("Ponle un nombre al disco.", "Give the disk a name.").into());
             return;
+        }
+        // YA! Box introduces itself with its own keys where it has them (the sign-in page then
+        // says «YA! Box»): the ones given in Ajustes ▸ Identidad, or built in.
+        let backend_name = w.backend();
+        if w.provider.map(|p| p.browser).unwrap_or(false) {
+            if let Some(k) = crate::identity::keys_for(&self.settings, &backend_name) {
+                params.insert("client_id".into(), json!(k.client_id.trim()));
+                if !k.client_secret.trim().is_empty() {
+                    params.insert("client_secret".into(), json!(k.client_secret.trim()));
+                }
+            }
         }
         let taken: Vec<String> = self.settings.drives.iter().map(|d| d.remote.clone()).collect();
         w.remote = crate::providers::remote_id(&w.label, &taken);
@@ -234,12 +273,35 @@ impl App {
         w.step = Step::Working;
         w.error = None;
         let is_local = w.question.as_ref().and_then(|q| q.get("Name")).and_then(|n| n.as_str()) == Some("config_is_local");
-        w.status = if is_local { t("Inicia sesión en el navegador que se ha abierto y da permiso a YA! Box. Vuelve aquí al terminar.", "Sign in in the browser that opened and allow YA! Box. Come back here when you're done.").into() } else { t("Conectando…", "Connecting…").into() };
+        if is_local {
+            // Kept to start the sign-in again cleanly («Reintentar»).
+            w.signin_state = w.state.clone();
+        }
+        w.status = if is_local { t("Inicia sesión en la pestaña del navegador que se ha abierto y da permiso a YA! Box. Vuelve aquí al terminar.", "Sign in in the browser tab that opened and allow YA! Box. Come back here when you're done.").into() } else { t("Conectando…", "Connecting…").into() };
         let name = w.remote.clone();
         let state = w.state.clone();
+        // Phones and tablets: the engine can't open the browser there, so YA! Box opens the
+        // sign-in page itself as soon as the engine has it ready.
+        let open_page = is_local && cfg!(any(target_os = "android", target_os = "ios"));
         self.work(move |rc, tx| {
+            if open_page {
+                let (rc2, tx2) = (rc.clone(), tx.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..80 {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        let url = rc2.call("config/oauthstatus", json!({})).ok().and_then(|v| v.get("authUrl").and_then(|u| u.as_str()).map(str::to_string)).filter(|u| !u.is_empty());
+                        if let Some(url) = url {
+                            tx2.send(Msg::OpenUrl(url));
+                            return;
+                        }
+                    }
+                });
+            }
             let cancel = AtomicBool::new(false);
             let res = rc.call_job("config/update", json!({ "name": name, "parameters": {}, "opt": { "nonInteractive": true, "continue": true, "obscure": true, "state": state, "result": answer } }), &cancel, |_| {});
+            if open_page {
+                tx.send(Msg::CloseBrowser);
+            }
             tx.send(Msg::Wizard(res));
         });
     }
@@ -247,8 +309,18 @@ impl App {
     /// The engine's answer to a step: another question, done, or an error.
     pub fn wizard_answer(&mut self, res: Result<Value, String>) {
         let Some(w) = self.wizard.as_mut() else { return };
+        // «Reintentar»: the sign-in that was stopped starts again from its first step, in one
+        // new browser tab (two sign-in tabs at once make Microsoft answer AADSTS165000).
+        if w.restart && !w.signin_state.is_empty() {
+            w.restart = false;
+            w.state = w.signin_state.clone();
+            w.question = Some(json!({ "Name": "config_is_local" }));
+            self.wizard_continue("true".into());
+            return;
+        }
         match res {
             Err(e) => {
+                let e = crate::identity::brand(&e);
                 w.error = Some(e);
                 w.step = if w.reconnect { Step::Working } else if w.question.is_some() { Step::Question } else { Step::Form };
                 w.status.clear();
@@ -291,11 +363,40 @@ impl App {
                 let name = option.as_ref().and_then(|o| o.get("Name")).and_then(|n| n.as_str()).unwrap_or("").to_string();
                 w.state = state;
                 w.question = option.clone();
-                w.error = if error.is_empty() { None } else { Some(error) };
+                w.error = if error.is_empty() { None } else { Some(crate::identity::brand(&error)) };
                 // Asked of every service that signs in in the browser: yes, this computer has one.
                 if name == "config_is_local" || (w.reconnect && name == "config_refresh_token") {
                     self.wizard_continue("true".into());
                     return;
+                }
+                // The keys typed for this service (Google, without YA! Box's own built in): the
+                // engine asks for them one at a time after «use your own key».
+                if !w.keys.client_id.trim().is_empty() {
+                    match name.as_str() {
+                        "config_shared_client_id" => {
+                            self.wizard_continue("false".into());
+                            return;
+                        }
+                        "client_id" | "config_client_id" => {
+                            let id = w.keys.client_id.trim().to_string();
+                            self.wizard_continue(id);
+                            return;
+                        }
+                        "client_secret" | "config_client_secret" => {
+                            let secret = w.keys.client_secret.trim().to_string();
+                            self.wizard_continue(secret);
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
+                // The usual answers (OneDrive's own drive, no Google shared drive) unless every
+                // question was asked for.
+                if !w.advanced {
+                    if let Some(a) = option.as_ref().and_then(|o| usual_answer(&name, o)) {
+                        self.wizard_continue(a);
+                        return;
+                    }
                 }
                 let default = option.as_ref().and_then(|o| o.get("DefaultStr").and_then(|d| d.as_str()).map(str::to_string).or_else(|| o.get("Default").map(|d| match d {
                     Value::String(s) => s.clone(),
@@ -419,7 +520,7 @@ impl App {
                             ui.painter().rect_filled(cr, CornerRadius::same(10), if resp.hovered() { pal.hover } else if pal.dark { Color32::from_white_alpha(6) } else { Color32::from_black_alpha(5) });
                             let tile = Rect::from_center_size(Pos2::new(cr.center().x, cr.top() + 22.0), Vec2::splat(28.0));
                             theme::provider_tile(ui.painter(), ui.ctx(), tile, Color32::from_rgb(p.color[0], p.color[1], p.color[2]), p.icon);
-                            ui.painter().text(Pos2::new(cr.center().x, cr.bottom() - 12.0), Align2::CENTER_CENTER, p.name, FontId::proportional(11.5), pal.ink);
+                            ui.painter().text(Pos2::new(cr.center().x, cr.bottom() - 12.0), Align2::CENTER_CENTER, p.label(), FontId::proportional(11.5), pal.ink);
                             if resp.tip(t(p.es, p.en)).clicked() {
                                 picked = Some(p);
                             }
@@ -557,8 +658,8 @@ impl App {
                             }
                             Kind::Folder | Kind::File => {
                                 theme::text_field(ui, v, f.hint, 220.0, false);
-                                if ui.button(t("Elegir…", "Choose…")).clicked() {
-                                    let picked = if f.kind == Kind::Folder { rfd::FileDialog::new().pick_folder() } else { rfd::FileDialog::new().pick_file() };
+                                if crate::mounts::HAS_FILE_DIALOGS && ui.button(t("Elegir…", "Choose…")).clicked() {
+                                    let picked = if f.kind == Kind::Folder { crate::pick::folder(None) } else { crate::pick::file() };
                                     if let Some(path) = picked {
                                         *v = path.display().to_string();
                                         if f.kind == Kind::Folder {
@@ -588,6 +689,9 @@ impl App {
                         ui.add_space(20.0);
                         ui.label(egui::RichText::new(t("Al pulsar Conectar se abre tu navegador: inicia sesión en tu cuenta y da permiso. YA! Box no ve tu contraseña.", "Pressing Connect opens your browser: sign in to your account and allow access. YA! Box never sees your password.")).size(12.0).color(pal.muted));
                     });
+                    if matches!(p.backend, "onedrive" | "drive") {
+                        theme::checkbox(ui, &mut w.advanced, t("Elegir qué conectar (SharePoint, unidades compartidas…)", "Choose what to connect (SharePoint, shared drives…)"));
+                    }
                 }
                 if p.backend == "crypt" {
                     ui.add_space(6.0);
@@ -673,17 +777,43 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(e).size(12.0).color(pal.danger));
             }
+            let signing_in = browser && error.is_none() && self.wizard.as_ref().map(|w| !w.signin_state.is_empty()).unwrap_or(false);
+            if signing_in {
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(t(
+                        "Si la página del servicio muestra un error (por ejemplo AADSTS165000 de Microsoft), cierra esa pestaña y pulsa Reintentar: se abre una sola pestaña nueva. Para usar otro navegador, copia el enlace y pégalo allí.",
+                        "If the service's page shows an error (such as Microsoft's AADSTS165000), close that tab and press Retry: one new tab opens. To use another browser, copy the link and paste it there.",
+                    ))
+                    .size(11.5)
+                    .color(pal.muted),
+                );
+            }
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                ui.add_space((ui.available_width() - 330.0).max(0.0) / 2.0);
-                if browser && error.is_none() && theme::tool_button(ui, &pal, "external-link", t("Abrir el navegador otra vez", "Open the browser again"), "").clicked() {
-                    self.work(|rc, tx| {
-                        let r = rc.call("config/oauthstatus", json!({})).and_then(|v| v.get("authUrl").and_then(|u| u.as_str()).map(str::to_string).ok_or_else(|| "sin dirección".to_string()));
-                        match r {
-                            Ok(url) => crate::mounts::open_url(&url),
-                            Err(e) => tx.send(Msg::Toast(e, true)),
+                ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
+                if signing_in {
+                    if theme::tool_button(ui, &pal, "refresh-cw", t("Reintentar", "Retry"), t("Detiene este inicio de sesión y abre uno nuevo, limpio", "Stops this sign-in and opens a new, clean one")).clicked() {
+                        if let Some(w) = self.wizard.as_mut() {
+                            w.restart = true;
+                            w.status = t("Volviendo a empezar el inicio de sesión…", "Starting the sign-in again…").into();
                         }
-                    });
+                        self.work(|rc, _tx| {
+                            let _ = rc.call("config/oauthstop", json!({}));
+                        });
+                    }
+                    if theme::tool_button(ui, &pal, "copy", t("Copiar enlace", "Copy link"), t("Para abrir el inicio de sesión en otro navegador", "To open the sign-in in another browser")).clicked() {
+                        self.work(|rc, tx| {
+                            let r = rc.call("config/oauthstatus", json!({})).and_then(|v| v.get("authUrl").and_then(|u| u.as_str()).map(str::to_string).ok_or_else(|| t("El inicio de sesión aún no está listo.", "The sign-in isn't ready yet.").to_string()));
+                            match r {
+                                Ok(url) => {
+                                    tx.ctx.copy_text(url);
+                                    tx.send(Msg::Toast(t("Enlace copiado: pégalo en tu navegador.", "Link copied: paste it in your browser.").into(), false));
+                                }
+                                Err(e) => tx.send(Msg::Toast(e, true)),
+                            }
+                        });
+                    }
                 }
                 if ui.button(t("Cancelar", "Cancel")).clicked() {
                     *close = true;
@@ -692,14 +822,78 @@ impl App {
         });
     }
 
+    /// Google asks for YA! Box's own key (its shared one is retired): where to get it, and the
+    /// two fields to paste it (kept in Ajustes ▸ Identidad for the next time).
+    fn google_keys_ui(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        let mut go: Option<bool> = None;
+        let mut cancel = false;
+        let Some(w) = self.wizard.as_mut() else { return };
+        ui.label(egui::RichText::new(t("Google necesita la clave de YA! Box", "Google needs YA! Box's key")).font(theme::semibold(14.0)).color(pal.ink));
+        ui.label(
+            egui::RichText::new(t(
+                "Google ya no acepta claves compartidas: YA! Box se presenta con la suya, registrada una vez en Google Cloud (es gratis; la guía IDENTIDAD-ANTE-LOS-SERVICIOS.md lo explica paso a paso). Pega aquí su ID y su secreto de cliente: YA! Box los guarda en Ajustes ▸ Identidad para las próximas veces.",
+                "Google no longer accepts shared keys: YA! Box introduces itself with its own, registered once in Google Cloud (it's free; the guide IDENTIDAD-ANTE-LOS-SERVICIOS.md explains it step by step). Paste its client ID and secret here: YA! Box keeps them in Settings ▸ Identity for next time.",
+            ))
+            .size(11.5)
+            .color(pal.muted),
+        );
+        ui.add_space(8.0);
+        theme::form_row(ui, &pal, t("ID de cliente", "Client ID"), 130.0, |ui| {
+            theme::text_field(ui, &mut w.keys.client_id, "….apps.googleusercontent.com", 420.0, false);
+        });
+        theme::form_row(ui, &pal, t("Secreto de cliente", "Client secret"), 130.0, |ui| {
+            theme::text_field(ui, &mut w.keys.client_secret, "", 420.0, true);
+        });
+        if theme::tool_button(ui, &pal, "external-link", t("Abrir Google Cloud", "Open Google Cloud"), t("Credenciales ▸ Crear credenciales ▸ ID de cliente de OAuth ▸ App de escritorio", "Credentials ▸ Create credentials ▸ OAuth client ID ▸ Desktop app")).clicked() {
+            crate::mounts::open_url("https://console.cloud.google.com/apis/credentials");
+        }
+        if let Some(e) = &w.error {
+            ui.label(egui::RichText::new(e).size(12.0).color(pal.danger));
+        }
+        ui.add_space(10.0);
+        let ready = !w.keys.client_id.trim().is_empty();
+        ui.horizontal(|ui| {
+            if ui.button(t("Cancelar", "Cancel")).clicked() {
+                cancel = true;
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::primary_button(ui, &pal, t("Continuar", "Continue"), ready).clicked() {
+                    go = Some(true);
+                }
+                if ui.button(t("Probar sin clave", "Try without a key")).on_hover_text(t("Usa la clave compartida del motor, que Google está retirando: puede no funcionar", "Uses the engine's shared key, which Google is retiring: it may not work")).clicked() {
+                    go = Some(false);
+                }
+            });
+        });
+        if let Some(own) = go {
+            if own {
+                let keys = w.keys.clone();
+                let backend = w.backend();
+                self.settings.identity.insert(if backend.starts_with("google") || backend == "drive" { "drive".into() } else { backend }, keys);
+                self.save();
+                self.wizard_continue("false".into());
+            } else {
+                self.wizard_continue("true".into());
+            }
+        } else if cancel {
+            self.wizard_cancel();
+        }
+    }
+
     fn wizard_question_ui(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
         let mut go: Option<String> = None;
         let mut cancel = false;
+        if self.wizard.as_ref().and_then(|w| w.question.as_ref()).and_then(|q| q.get("Name")).and_then(|n| n.as_str()) == Some("config_shared_client_id") {
+            self.google_keys_ui(ui);
+            return;
+        }
         let Some(w) = self.wizard.as_mut() else { return };
         let q = w.question.clone().unwrap_or(Value::Null);
         let name = q.get("Name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-        let help = q.get("Help").and_then(|h| h.as_str()).unwrap_or("").to_string();
+        // The engine's own help speaks of YA! Box.
+        let help = crate::identity::brand(q.get("Help").and_then(|h| h.as_str()).unwrap_or(""));
         let title = question_title(&name).map(str::to_string).unwrap_or_else(|| help.lines().next().unwrap_or(&name).to_string());
         let is_bool = q.get("Type").and_then(|t| t.as_str()) == Some("bool");
         let password = q.get("IsPassword").and_then(|b| b.as_bool()).unwrap_or(false);
@@ -779,7 +973,7 @@ impl App {
             ui.painter().circle_filled(r.center(), 28.0, pal.ok);
             crate::icons::paint(ui, "check", r.shrink(14.0), Color32::WHITE);
             ui.add_space(12.0);
-            let text = if w.reconnect { ts(format!("{} vuelve a estar conectado.", w.label), format!("{} is connected again.", w.label)) } else { ts(format!("{} está conectado.", w.label), format!("{} is connected.", w.label)) };
+            let text = if w.reconnect { tf("{} vuelve a estar conectado.", "{} is connected again.", &[&w.label]) } else { tf("{} está conectado.", "{} is connected.", &[&w.label]) };
             ui.label(egui::RichText::new(text).font(theme::semibold(15.0)).color(pal.ink));
             ui.add_space(14.0);
             if !w.reconnect && w.backend() != "alias" {

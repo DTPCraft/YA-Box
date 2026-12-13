@@ -12,6 +12,37 @@ use crate::model::{DriveCfg, MountMethod};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
+/// The system lets programs mount disks (desktops yes; Android and iOS don't).
+pub const CAN_MOUNT: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+/// The system's file windows (open, save, choose a folder) are there.
+pub const HAS_FILE_DIALOGS: bool = !cfg!(any(target_os = "android", target_os = "ios"));
+
+/// What to install so the disks behave as local disks, when it's missing: macFUSE on the Mac (the
+/// disks then show with the computer's own, with their icon), WinFsp on Windows, FUSE on Linux.
+pub fn driver_to_install(caps: &Caps) -> Option<&'static str> {
+    use crate::i18n::t;
+    if cfg!(target_os = "macos") && !caps.macfuse {
+        Some(t("Instalar macFUSE (discos locales con su icono)…", "Install macFUSE (local disks with their icon)…"))
+    } else if cfg!(windows) && !caps.winfsp {
+        Some(t("Instalar WinFsp (necesario para montar)…", "Install WinFsp (needed to mount)…"))
+    } else if cfg!(target_os = "linux") && !caps.fusermount {
+        Some(t("Cómo instalar FUSE (necesario para montar)…", "How to install FUSE (needed to mount)…"))
+    } else {
+        None
+    }
+}
+
+/// Where that driver is downloaded from its makers.
+pub fn driver_url() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "https://macfuse.github.io/"
+    } else if cfg!(windows) {
+        "https://winfsp.dev/rel/"
+    } else {
+        "https://github.com/libfuse/libfuse#installation"
+    }
+}
+
 /// What this computer can mount with.
 #[derive(Clone, Debug, Default)]
 pub struct Caps {
@@ -64,6 +95,9 @@ impl Caps {
     /// What mounting needs that this computer lacks, in plain words (None: ready).
     pub fn missing(&self) -> Option<&'static str> {
         use crate::i18n::t;
+        if !CAN_MOUNT {
+            return Some(t("En este sistema las nubes no se montan como discos: usa Explorar, Sincronizar, Duplicados, Renombrar e Índice.", "On this system clouds don't mount as disks: use Browse, Sync, Duplicates, Rename and Index."));
+        }
         if cfg!(windows) && !self.winfsp {
             return Some(t("Para montar las nubes como unidades, Windows necesita WinFsp (gratuito).", "To mount clouds as drives, Windows needs WinFsp (free)."));
         }
@@ -168,6 +202,15 @@ pub fn plan(d: &DriveCfg, caps: &Caps, method: MountMethod) -> Result<Plan, Stri
     if mount_type != "nfsmount" {
         params["volname"] = json!(safe_name(&d.label));
     }
+    // macFUSE: a local disk (Finder lists it with the computer's disks, on the desktop and in every
+    // Open and Save window) with the service's own icon.
+    if cfg!(target_os = "macos") && caps.macfuse && (mount_type == "cmount" || mount_type == "mount2") {
+        let mut opts = vec!["local".to_string()];
+        if let Some((icns, _, _)) = crate::desktop::icon_files(d) {
+            opts.push(format!("volicon={}", icns.display()));
+        }
+        params["option"] = json!(opts);
+    }
     if cfg!(windows) {
         params["network_mode"] = json!(d.network);
     }
@@ -184,7 +227,7 @@ pub fn prepare(mount_point: &str, mount_type: &str, caps: &Caps) -> Result<(), S
     std::fs::create_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let busy = std::fs::read_dir(&p).map(|mut rd| rd.any(|e| e.map(|e| e.file_name() != ".DS_Store").unwrap_or(false))).unwrap_or(false);
     if busy {
-        return Err(crate::i18n::ts(format!("La carpeta {} no está vacía: elige otra en Montaje.", p.display()), format!("The folder {} isn't empty: choose another in Mount.", p.display())));
+        return Err(crate::i18n::tf("La carpeta {} no está vacía: elige otra en Montaje.", "The folder {} isn't empty: choose another in Mount.", &[&p.display()]));
     }
     Ok(())
 }
@@ -200,6 +243,10 @@ pub fn tidy(mount_point: &str) {
 
 /// Opens a folder (or a mounted disk) in Finder, Explorer or the desktop's file manager.
 pub fn open_folder(path: &str) {
+    // Phones and tablets: their own Files app shows YA! Box's folder; nothing to open here.
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return;
+    }
     let program = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(windows) {
@@ -211,14 +258,128 @@ pub fn open_folder(path: &str) {
     let _ = std::process::Command::new(program).arg(target).spawn();
 }
 
-/// Opens a web page in the system's browser.
+/// Opens a web page in the system's browser (on iPhone and iPad, Safari's view inside YA! Box:
+/// YA! Box, and the engine waiting for the sign-in, keep running under it).
 pub fn open_url(url: &str) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(windows)]
     let _ = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    if let Err(e) = android::open_url(url) {
+        eprintln!("YA! Box: no se pudo abrir {url}: {e}");
+    }
+    #[cfg(target_os = "ios")]
+    ios::open_url(url);
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+/// Closes the sign-in page opened inside YA! Box (iPhone and iPad), once the sign-in is done.
+pub fn close_browser() {
+    #[cfg(target_os = "ios")]
+    ios::close_browser();
+}
+
+#[cfg(target_os = "android")]
+mod android {
+    use jni::objects::{JObject, JValue};
+
+    /// An «open this address» request (ACTION_VIEW), as any Android app opens a link.
+    pub fn open_url(url: &str) -> Result<(), String> {
+        let ctx = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let result = (|| -> jni::errors::Result<()> {
+            let jurl = env.new_string(url)?;
+            let uri = env.call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::Object(&jurl)])?.l()?;
+            let action = env.new_string("android.intent.action.VIEW")?;
+            let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;Landroid/net/Uri;)V", &[JValue::Object(&action), JValue::Object(&uri)])?;
+            // FLAG_ACTIVITY_NEW_TASK: the browser opens as its own task.
+            env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
+            env.call_method(&activity, "startActivity", "(Landroid/content/Intent;)V", &[JValue::Object(&intent)])?;
+            Ok(())
+        })();
+        if result.is_err() {
+            // A Java exception (no browser, say) must not stay pending.
+            let _ = env.exception_clear();
+        }
+        result.map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(target_os = "ios")]
+mod ios {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSString, NSURL};
+
+    // Safari's view (SFSafariViewController) lives in this framework.
+    #[link(name = "SafariServices", kind = "framework")]
+    extern "C" {}
+
+    /// The view YA! Box shows its pages in (the top one of the app's window).
+    unsafe fn top_controller() -> *mut AnyObject {
+        let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+        if app.is_null() {
+            return std::ptr::null_mut();
+        }
+        let window: *mut AnyObject = msg_send![app, keyWindow];
+        if window.is_null() {
+            return std::ptr::null_mut();
+        }
+        let mut vc: *mut AnyObject = msg_send![window, rootViewController];
+        while !vc.is_null() {
+            let next: *mut AnyObject = msg_send![vc, presentedViewController];
+            if next.is_null() {
+                break;
+            }
+            vc = next;
+        }
+        vc
+    }
+
+    pub fn open_url(url: &str) {
+        unsafe {
+            let Some(u) = NSURL::URLWithString(&NSString::from_str(url)) else { return };
+            let top = top_controller();
+            if top.is_null() {
+                return;
+            }
+            let safari: *mut AnyObject = msg_send![class!(SFSafariViewController), alloc];
+            let safari: *mut AnyObject = msg_send![safari, initWithURL: &*u];
+            if safari.is_null() {
+                return;
+            }
+            let none: *const AnyObject = std::ptr::null();
+            let _: () = msg_send![top, presentViewController: safari, animated: true, completion: none];
+            // The view now belongs to the screen showing it.
+            let _: () = msg_send![safari, release];
+        }
+    }
+
+    pub fn close_browser() {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(UIApplication), sharedApplication];
+            if app.is_null() {
+                return;
+            }
+            let window: *mut AnyObject = msg_send![app, keyWindow];
+            if window.is_null() {
+                return;
+            }
+            let root: *mut AnyObject = msg_send![window, rootViewController];
+            if root.is_null() {
+                return;
+            }
+            let shown: *mut AnyObject = msg_send![root, presentedViewController];
+            if !shown.is_null() {
+                let none: *const AnyObject = std::ptr::null();
+                let _: () = msg_send![root, dismissViewControllerAnimated: true, completion: none];
+            }
+        }
+    }
 }
 
 /// Windows: the letters free for a new drive (D: to Z:).

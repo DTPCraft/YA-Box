@@ -5,14 +5,16 @@
 //! floats on the canvas with the same gap around it.
 
 use crate::app::{App, ConfirmAction, Mode};
-use crate::i18n::{t, ts};
-use crate::model::{DriveCfg, Look};
+use crate::i18n::{t, tf};
+use crate::model::Look;
 use crate::theme::{self, capsule_knob, capsule_track, Pal, Tip};
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::atomic::Ordering;
 
 pub const TOP_H: f32 = 40.0;
-pub const STRIP_W: f32 = 66.0;
+const LICENSE_ENGINE: &str = include_str!("../engine/rclone/COPYING");
+const LICENSE_FUSE: &str = "Las cabeceras de la biblioteca FUSE de macFUSE (https://github.com/osxfuse/fuse) se usan al compilar el motor.\nThis program can be distributed under the terms of the GNU LGPLv2.";
+const LICENSE_LUCIDE: &str = include_str!("../assets/icons/LICENSE-lucide.txt");
 pub const LEFT_W: f32 = 290.0;
 pub const RIGHT_W: f32 = 300.0;
 pub const GAP: f32 = 10.0;
@@ -55,7 +57,16 @@ impl App {
         let started = *self.shot_started.get_or_insert(now);
         // Waits for the engine (a few seconds at most), then about 120 frames.
         let waiting = ((self.rc.is_none() && self.engine_error.is_none()) || (self.rc.is_some() && !self.caps_known) || self.busy_for_shot()) && now - started < 15.0;
-        let ready = (self.frame >= 120 || (now - started >= 4.0 && self.frame >= 10)) && !waiting;
+        // A window opened for the picture (Ajustes, a wizard) fades in: it gets a second and 20
+        // frames to finish.
+        let settled = match self.shot_mode_frame {
+            Some(f) => {
+                let t = *self.shot_mode_time.get_or_insert(now);
+                self.frame >= f + 20 && now - t >= 1.0
+            }
+            None => std::env::var("YABOX_SHOT_MODE").is_err() || self.engine_error.is_some() || now - started > 15.0,
+        };
+        let ready = (self.frame >= 120 || (now - started >= 4.0 && self.frame >= 10)) && !waiting && settled;
         if self.shot_requested && now - self.shot_asked_at > 3.0 {
             self.shot_requested = false;
         }
@@ -115,30 +126,40 @@ impl App {
         let lead = if cfg!(target_os = "macos") { 78.0 } else { 10.0 };
         let cy = rect.center().y;
         let ch = 26.0;
-        // The panels' capsule: options on the left, inspector on the right.
-        let pr = Rect::from_min_size(Pos2::new(rect.left() + lead, cy - ch / 2.0), Vec2::new(64.0, ch));
+        // The drawer, YA! Design's: its icon shows or hides both panels (⇧⇥), and its chevron
+        // lists everything that can be shown or hidden.
+        let pr = Rect::from_min_size(Pos2::new(rect.left() + lead, cy - ch / 2.0), Vec2::new(60.0, ch));
         capsule_track(ui.painter(), pr, &pal);
-        let panels = [
-            ("panel-left", self.settings.left_open, t("Mostrar u ocultar las opciones", "Show or hide the options")),
-            ("panel-right", self.settings.right_open, t("Mostrar u ocultar el inspector", "Show or hide the inspector")),
-        ];
-        for (i, (icon, on, tip)) in panels.into_iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(pr.left() + 2.0 + 30.0 * i as f32, pr.top() + 2.0), Vec2::new(30.0, ch - 4.0));
-            let resp = ui.interact(r, ui.scope_id().with(("panels", i)), Sense::click());
-            if on {
-                capsule_knob(ui.painter(), r, &pal, false);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(r, CornerRadius::same(11), pal.hover);
-            }
-            crate::icons::paint(ui, icon, Rect::from_center_size(r.center(), Vec2::splat(15.0)), if on { pal.ink } else { pal.muted });
-            if resp.tip(tip).clicked() {
-                if i == 0 {
-                    self.settings.left_open = !self.settings.left_open;
-                } else {
-                    self.settings.right_open = !self.settings.right_open;
-                }
-                self.save();
-            }
+        let split = pr.left() + 33.0;
+        let dr = Rect::from_min_max(pr.min, Pos2::new(split, pr.bottom())).shrink(2.0);
+        let dresp = ui.interact(dr, ui.scope_id().with("drawer"), Sense::click());
+        let shown = self.settings.left_open || self.settings.right_open;
+        if dresp.hovered() {
+            ui.painter().rect_filled(dr, CornerRadius::same((dr.height() / 2.0) as u8), pal.hover);
+        }
+        crate::icons::paint(ui, if shown { "panel-left" } else { "panel-left" }, Rect::from_center_size(dr.center(), Vec2::splat(15.0)), if dresp.hovered() || shown { pal.ink } else { pal.muted });
+        if dresp.tip(t("Mostrar u ocultar los paneles de opciones e inspector (⇧⇥)", "Show or hide the options and inspector panels (⇧⇥)")).clicked() {
+            let ctx = ui.ctx().clone();
+            self.action(crate::menus::Action::TogglePanels, &ctx);
+        }
+        theme::capsule_divider(ui.painter(), split, pr, &pal);
+        let vr = Rect::from_min_max(Pos2::new(split, pr.top()), pr.max).shrink(2.0);
+        let vresp = ui.interact(vr, ui.scope_id().with("view-chevron"), Sense::click());
+        let vopen = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&vresp));
+        if vopen || vresp.hovered() {
+            ui.painter().rect_filled(vr, CornerRadius::same((vr.height() / 2.0) as u8), if vopen { pal.sel } else { pal.hover });
+        }
+        theme::chevron(ui.painter(), vr.center() + Vec2::new(0.0, 0.5), 8.0, theme::Dir::Down, if vopen || vresp.hovered() { pal.ink } else { pal.muted });
+        let vresp = if vopen { vresp } else { vresp.tip(t("Mostrar u ocultar: opciones, inspector, pantalla completa…", "Show or hide: options, inspector, full screen…")) };
+        let items = self.view_items();
+        let mut chosen = None;
+        egui::Popup::menu(&vresp).show(|ui| {
+            ui.set_min_width(250.0);
+            crate::menus::draw_menu_items(ui, &items, &mut chosen);
+        });
+        if let Some(act) = chosen {
+            let ctx = ui.ctx().clone();
+            self.action(act, &ctx);
         }
         // The modes, the chosen one in the accent colour (as YA! Design's Draw · Form · Pixel).
         let font = FontId::proportional(12.5);
@@ -165,30 +186,9 @@ impl App {
                 self.set_mode(*m);
             }
         }
-        // From the right: settings, add a cloud, the search of every disk.
-        let mut rx = rect.right() - 10.0;
-        let gear = Rect::from_min_size(Pos2::new(rx - 28.0, cy - 14.0), Vec2::splat(28.0));
-        rx = gear.left() - 6.0;
-        let gr = ui.interact(gear, ui.scope_id().with("gear"), Sense::click());
-        if gr.hovered() {
-            ui.painter().rect_filled(gear, CornerRadius::same(7), pal.hover);
-        }
-        crate::icons::paint(ui, "settings", Rect::from_center_size(gear.center(), Vec2::splat(16.0)), if gr.hovered() { pal.ink } else { pal.muted });
-        if gr.tip(t("Ajustes", "Settings")).clicked() {
-            self.settings_open = true;
-        }
-        let add_text = t("Añadir nube", "Add cloud");
-        let aw = ui.painter().layout_no_wrap(add_text.to_string(), font.clone(), pal.ink).size().x + 34.0;
-        let ar = Rect::from_min_size(Pos2::new(rx - aw, cy - ch / 2.0), Vec2::new(aw, ch));
-        rx = ar.left() - 8.0;
-        let aresp = ui.interact(ar, ui.scope_id().with("add"), Sense::click());
-        ui.painter().rect_filled(ar, CornerRadius::same(13), if aresp.hovered() { theme::mix(pal.accent, Color32::WHITE, 0.1) } else { pal.accent });
-        crate::icons::paint(ui, "plus", Rect::from_center_size(Pos2::new(ar.left() + 15.0, ar.center().y), Vec2::splat(14.0)), Color32::WHITE);
-        ui.painter().text(Pos2::new(ar.left() + 26.0, ar.center().y), Align2::LEFT_CENTER, add_text, font.clone(), Color32::WHITE);
-        if aresp.tip(t("Conecta otra nube o servidor como disco", "Connect another cloud or server as a disk")).clicked() {
-            self.open_wizard(None);
-        }
-        let sw = (rx - mr.right() - 16.0).clamp(0.0, 230.0);
+        // At the right, the search of every disk (every other command is in the menu bar).
+        let rx = rect.right() - 12.0;
+        let sw = (rx - mr.right() - 16.0).clamp(0.0, 260.0);
         if sw > 110.0 {
             let sr = Rect::from_min_size(Pos2::new(rx - sw, cy - ch / 2.0), Vec2::new(sw, ch));
             capsule_track(ui.painter(), sr, &pal);
@@ -241,57 +241,6 @@ impl App {
         }
     }
 
-    /// The disks' strip: one tile per disk (a dot when mounted) and «+» to add one.
-    fn strip(&mut self, ui: &mut egui::Ui) {
-        let pal = self.pal;
-        let full = ui.max_rect();
-        let rect = Rect::from_min_max(Pos2::new(full.left() + GAP, full.top() + GAP), Pos2::new(full.right(), full.bottom() - GAP));
-        theme::paint_card(ui, rect, &pal);
-        let mut y = rect.top() + 10.0;
-        let size = 38.0;
-        let drives: Vec<DriveCfg> = self.settings.drives.clone();
-        let mut pick = None;
-        for d in &drives {
-            if y + size > rect.bottom() - 60.0 {
-                break;
-            }
-            let r = Rect::from_min_size(Pos2::new(rect.center().x - size / 2.0, y), Vec2::splat(size));
-            let hit = r.expand(3.0);
-            let resp = ui.interact(hit, ui.scope_id().with(("tile", &d.remote)), Sense::click());
-            let on = self.selected.as_deref() == Some(&d.remote);
-            if on {
-                ui.painter().rect_stroke(hit, CornerRadius::same(12), Stroke::new(2.0, pal.accent), egui::StrokeKind::Inside);
-            } else if resp.hovered() {
-                ui.painter().rect_filled(hit, CornerRadius::same(12), pal.hover);
-            }
-            let (c, icon) = crate::providers::look(&d.provider, &d.backend);
-            theme::provider_tile(ui.painter(), ui.ctx(), r.shrink(3.0), Color32::from_rgb(c[0], c[1], c[2]), icon);
-            let rt = self.rt(&d.remote);
-            if rt.mounted.is_some() || rt.busy.is_some() {
-                let dot = Pos2::new(r.right() - 3.0, r.bottom() - 3.0);
-                ui.painter().circle_filled(dot, 5.5, pal.card);
-                ui.painter().circle_filled(dot, 3.8, if rt.busy.is_some() { pal.warn } else { pal.ok });
-            }
-            let state = if rt.mounted.is_some() { t("montado", "mounted") } else { t("sin montar", "not mounted") };
-            if resp.tip(format!("{} · {}", d.label, state)).clicked() {
-                pick = Some(d.remote.clone());
-            }
-            y += size + 10.0;
-        }
-        if let Some(r) = pick {
-            self.select_drive(&r);
-        }
-        // «+» at the bottom.
-        let pr = Rect::from_min_size(Pos2::new(rect.center().x - 17.0, rect.bottom() - 46.0), Vec2::splat(34.0));
-        let resp = ui.interact(pr, ui.scope_id().with("strip-add"), Sense::click());
-        let edge = if resp.hovered() { pal.accent } else { pal.faint };
-        ui.painter().rect_stroke(pr, CornerRadius::same(10), Stroke::new(1.2, edge), egui::StrokeKind::Inside);
-        crate::icons::paint(ui, "plus", Rect::from_center_size(pr.center(), Vec2::splat(16.0)), if resp.hovered() { pal.accent } else { pal.muted });
-        if resp.tip(t("Añadir nube", "Add cloud")).clicked() {
-            self.open_wizard(None);
-        }
-    }
-
     fn left_card(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
         let full = ui.max_rect();
@@ -307,7 +256,8 @@ impl App {
             egui::ScrollArea::vertical().id_salt("left-scroll").max_width(ui.available_width()).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match mode {
-                    Mode::Drives | Mode::Browse => self.drives_list(ui),
+                    Mode::Drives => self.mount_options(ui),
+                    Mode::Browse => self.drives_list(ui),
                     Mode::Sync => self.sync_options(ui),
                     Mode::Dupes => self.dupes_options(ui),
                     Mode::Rename => self.rename_options(ui),
@@ -364,7 +314,7 @@ impl App {
         }
         theme::section(ui, &pal, "activity", t("Actividad", "Activity"), t("Archivos que el motor está subiendo o bajando ahora.", "Files the engine is uploading or downloading now."), |ui| {
             let speed = stats.get("speed").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            ui.label(egui::RichText::new(ts(format!("{}/s en total", crate::fmtx::size(speed as i64)), format!("{}/s in total", crate::fmtx::size(speed as i64)))).size(11.5).color(pal.muted));
+            ui.label(egui::RichText::new(tf("{}/s en total", "{}/s in total", &[&crate::fmtx::size(speed as i64)])).size(11.5).color(pal.muted));
             for tr in list.iter().take(6) {
                 let name = tr.get("name").and_then(|s| s.as_str()).unwrap_or("");
                 let pct = tr.get("percentage").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
@@ -403,6 +353,59 @@ impl App {
             });
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
+    }
+
+    /// About YA! Box, and the licences of the free software it carries (the engine's MIT licence
+    /// asks for its notice in every copy).
+    fn info_ui(&mut self, ctx: &egui::Context) {
+        let Some(info) = self.info else { return };
+        let pal = self.pal;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("info")).backdrop_color(Color32::from_black_alpha(120)).frame(egui::Frame::NONE.fill(pal.card).corner_radius(14).stroke(Stroke::new(1.0, pal.line)).inner_margin(egui::Margin::same(22))).show(ctx, |ui| {
+            match info {
+                crate::app::Info::About => {
+                    ui.set_width(360.0);
+                    ui.vertical_centered(|ui| {
+                        if let Some(tex) = crate::icons::app_icon(ui.ctx(), 192) {
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(96.0), Sense::hover());
+                            ui.painter().image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                        }
+                        ui.label(egui::RichText::new("YA! Box").font(theme::semibold(20.0)).color(pal.ink));
+                        ui.label(egui::RichText::new(tf("Versión {}", "Version {}", &[&env!("CARGO_PKG_VERSION")])).size(12.0).color(pal.muted));
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(t("Tus nubes como discos de este equipo: monta, sincroniza, busca duplicados, renombra e indexa.", "Your clouds as disks of this computer: mount, sync, find duplicates, rename and index.")).size(12.5).color(pal.ink));
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(t("De la familia YA! (YA! Font, YA! Design).", "Of the YA! family (YA! Font, YA! Design).")).size(11.5).color(pal.muted));
+                        ui.add_space(10.0);
+                        if theme::primary_button(ui, &pal, t("Cerrar", "Close"), true).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                crate::app::Info::Licences => {
+                    ui.set_width(560.0);
+                    ui.label(egui::RichText::new(t("Licencias de terceros", "Third-party licences")).font(theme::semibold(16.0)).color(pal.ink));
+                    ui.label(egui::RichText::new(t("YA! Box lleva dentro software libre; estas son sus licencias.", "YA! Box carries free software inside; these are its licences.")).size(11.5).color(pal.muted));
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        for (name, text) in [(t("Motor de sincronización y montaje (licencia MIT)", "Sync and mount engine (MIT licence)"), LICENSE_ENGINE), (t("Cabeceras de FUSE para macOS (LGPL v2)", "FUSE headers for macOS (LGPL v2)"), LICENSE_FUSE), (t("Iconos Lucide (licencia ISC)", "Lucide icons (ISC licence)"), LICENSE_LUCIDE)] {
+                            ui.label(egui::RichText::new(name).font(theme::semibold(12.0)).color(pal.ink));
+                            ui.label(egui::RichText::new(text).monospace().size(10.0).color(pal.muted));
+                            ui.add_space(8.0);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::primary_button(ui, &pal, t("Cerrar", "Close"), true).clicked() {
+                            close = true;
+                        }
+                    });
+                }
+            }
+        });
+        if close || modal.should_close() {
+            self.info = None;
+        }
     }
 
     fn confirm_ui(&mut self, ctx: &egui::Context) {
@@ -469,13 +472,19 @@ impl eframe::App for App {
         self.screenshot_step(&ctx);
         self.poll(&ctx);
         let pal = self.pal;
+        // The menu bar: the Mac's own at the top of the screen; a bar in the window elsewhere.
+        #[cfg(target_os = "macos")]
+        self.poll_native_menu(&ctx);
+        if !cfg!(target_os = "macos") {
+            egui::Panel::top("menubar").exact_size(26.0).show_separator_line(false).frame(egui::Frame::NONE.fill(pal.panel).inner_margin(egui::Margin::symmetric(8, 2))).show(root, |ui| self.menu_bar(ui));
+        }
+        self.menu_shortcuts(&ctx);
         // The cards float on the canvas: no lines between the panels.
         egui::Panel::top("topbar").exact_size(TOP_H).show_separator_line(false).frame(egui::Frame::NONE.fill(pal.panel)).show(root, |ui| {
             let r = ui.max_rect();
             ui.painter().line_segment([Pos2::new(r.left(), r.bottom() - 0.5), Pos2::new(r.right(), r.bottom() - 0.5)], Stroke::new(1.0, pal.line));
             self.top_bar(ui)
         });
-        egui::Panel::left("strip").exact_size(STRIP_W).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(pal.pasteboard)).show(root, |ui| self.strip(ui));
         if self.settings.left_open {
             egui::Panel::left("options").exact_size(LEFT_W + GAP).resizable(false).show_separator_line(false).frame(egui::Frame::NONE.fill(pal.pasteboard)).show(root, |ui| self.left_card(ui));
         }
@@ -485,11 +494,9 @@ impl eframe::App for App {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.pasteboard)).show(root, |ui| self.center(ui));
         self.wizard_ui(&ctx);
         self.settings_ui(&ctx);
+        self.info_ui(&ctx);
         self.confirm_ui(&ctx);
         self.toasts_ui(&ctx);
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
-            self.settings_open = true;
-        }
     }
 
     fn on_exit(&mut self) {

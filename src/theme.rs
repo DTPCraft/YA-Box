@@ -156,7 +156,45 @@ pub fn install_fonts(ctx: &egui::Context) {
         let p = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
         fonts.families.insert(FontFamily::Name("semibold".into()), p);
     }
+    // Chinese, Japanese and Korean (the language list always shows them by their own names), from
+    // fonts already on the computer, as YA! Font does.
+    for (name, bytes) in fallback_fonts() {
+        // Their glyphs sit higher than the system font's letters: lowered to share its line.
+        let mut data = egui::FontData::from_static(bytes);
+        data.tweak.y_offset_factor = 0.18;
+        fonts.font_data.insert(name.to_string(), std::sync::Arc::new(data));
+        for fam in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("semibold".into())] {
+            fonts.families.entry(fam).or_default().push(name.to_string());
+        }
+    }
     ctx.set_fonts(fonts);
+}
+
+/// The fallback fonts, read once (and kept, since the fonts are set again when the look changes).
+fn fallback_fonts() -> &'static [(String, &'static [u8])] {
+    static FONTS: std::sync::OnceLock<Vec<(String, &'static [u8])>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let candidates = [
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\msjh.ttc",
+            "C:\\Windows\\Fonts\\YuGothM.ttc",
+            "C:\\Windows\\Fonts\\malgun.ttf",
+            "/system/fonts/NotoSansCJK-Regular.ttc",
+        ];
+        let mut out = vec![];
+        for (i, path) in candidates.iter().enumerate() {
+            if let Ok(bytes) = std::fs::read(path) {
+                out.push((format!("fallback-{i}"), &*Box::leak(bytes.into_boxed_slice())));
+            }
+        }
+        out
+    })
 }
 
 pub fn semibold(size: f32) -> FontId {

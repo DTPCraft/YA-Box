@@ -6,7 +6,8 @@
 use std::fmt::Write as _;
 
 fn main() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons");
+    // The project's folder as it is now (read when the script runs: the folder may be renamed).
+    let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("assets/icons");
     println!("cargo:rerun-if-changed={}", dir.display());
     println!("cargo:rerun-if-changed=assets/yabox-icon.svg");
     println!("cargo:rerun-if-changed=build.rs");
@@ -30,6 +31,41 @@ fn main() {
     let out_dir = std::env::var("OUT_DIR").unwrap();
     std::fs::write(std::path::Path::new(&out_dir).join("icons_table.rs"), out).unwrap();
 
+    // The translations (assets/i18n/<code>.json; strings.json is the list of texts to translate).
+    let i18n = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("assets/i18n");
+    println!("cargo:rerun-if-changed={}", i18n.display());
+    let mut langs: Vec<String> = std::fs::read_dir(&i18n)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter_map(|e| {
+                    let p = e.path();
+                    let stem = p.file_stem()?.to_string_lossy().to_string();
+                    (p.extension().and_then(|x| x.to_str()) == Some("json") && stem != "strings").then_some(stem)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    langs.sort();
+    let mut table = String::from("pub static LANG_FILES: &[(&str, &str)] = &[\n");
+    for code in &langs {
+        let path = i18n.join(format!("{code}.json"));
+        let _ = writeln!(table, "    ({code:?}, include_str!({:?})),", path.display().to_string());
+    }
+    table.push_str("];\n");
+    std::fs::write(std::path::Path::new(&out_dir).join("i18n_table.rs"), table).unwrap();
+
+    // iPhone and iPad: the engine is built into the app (engine/build-engine.sh ios makes
+    // engine/bin/ios-arm64/libyaboxengine.a), with the system libraries it calls.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        let lib = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("engine/bin/ios-arm64");
+        println!("cargo:rerun-if-changed={}", lib.join("libyaboxengine.a").display());
+        println!("cargo:rustc-link-search=native={}", lib.display());
+        println!("cargo:rustc-link-lib=static=yaboxengine");
+        for fw in ["CoreFoundation", "Foundation", "Security", "SystemConfiguration"] {
+            println!("cargo:rustc-link-lib=framework={fw}");
+        }
+        println!("cargo:rustc-link-lib=resolv");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
         let plist = format!(
@@ -52,7 +88,7 @@ fn main() {
     #[cfg(windows)]
     {
         if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-            let ico = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/icons-app/yabox.ico");
+            let ico = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("assets/icons-app/yabox.ico");
             let mut res = winresource::WindowsResource::new();
             if ico.exists() {
                 res.set_icon(&ico.display().to_string());

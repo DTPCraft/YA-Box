@@ -20,8 +20,8 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 ARM=target/aarch64-apple-darwin/release/YABox
 INTEL=target/x86_64-apple-darwin/release/YABox
 ENGINE=engine/bin/darwin-universal/yabox-engine
-# macOS 11 Big Sur or newer, Intel and Apple Silicon (Info.plist: LSMinimumSystemVersion).
-export MACOSX_DEPLOYMENT_TARGET=11.0
+# macOS 13 Ventura or newer, Intel and Apple Silicon (Info.plist: LSMinimumSystemVersion).
+export MACOSX_DEPLOYMENT_TARGET=13.0
 
 if [ "${1:-}" != "--no-build" ]; then
   for t in aarch64-apple-darwin x86_64-apple-darwin; do

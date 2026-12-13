@@ -234,10 +234,7 @@ pub fn run(rc: &Rc, pair: &SyncPair, dry_run: bool, cancel: &AtomicBool, tick: &
     let deletes = stats.get("deletes").and_then(|v| v.as_i64()).unwrap_or(0);
     let bytes = stats.get("bytes").and_then(|v| v.as_i64()).unwrap_or(0);
     let _ = rc.call("core/stats-delete", json!({ "group": group }));
-    Ok(crate::i18n::ts(
-        format!("{transfers} copiados ({}), {deletes} borrados", crate::fmtx::size(bytes)),
-        format!("{transfers} copied ({}), {deletes} deleted", crate::fmtx::size(bytes)),
-    ))
+    Ok(crate::i18n::tf("{} copiados ({}), {} borrados", "{} copied ({}), {} deleted", &[&transfers, &crate::fmtx::size(bytes), &deletes]))
 }
 
 #[cfg(test)]

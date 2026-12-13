@@ -5,11 +5,15 @@
 //!
 //! The engine keeps running after the window closes while disks are mounted, so they stay
 //! usable; YA! Box finds it again at its next start (engine.json) instead of starting another.
+//!
+//! On iPhone and iPad, where an app can't start programs, the engine is built into YA! Box
+//! itself (engine/build-engine.sh ios: rclone's C library, librclone) and called directly.
+#![cfg_attr(target_os = "ios", allow(dead_code, unused_imports))]
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -125,6 +129,17 @@ impl Rc {
     /// Calls `method` (e.g. `operations/list`) with JSON parameters and returns its JSON answer;
     /// the engine's own error message when it fails.
     pub fn call_timeout(&self, method: &str, params: &Value, timeout: Duration) -> Result<Value, String> {
+        #[cfg(target_os = "ios")]
+        {
+            let _ = timeout;
+            return embedded::rpc(method, params);
+        }
+        #[cfg(not(target_os = "ios"))]
+        self.call_http(method, params, timeout)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn call_http(&self, method: &str, params: &Value, timeout: Duration) -> Result<Value, String> {
         let body = params.to_string();
         let (status, bytes) = self.request("POST", &format!("/{method}"), body.as_bytes(), timeout, usize::MAX)?;
         let v: Value = if bytes.is_empty() { json!({}) } else { serde_json::from_slice(&bytes).map_err(|e| format!("{method}: {e}"))? };
@@ -166,6 +181,14 @@ impl Rc {
 
     /// The first `limit` bytes of a file of a cloud (the engine's file server, `--rc-serve`).
     pub fn read_file(&self, fs: &str, path: &str, limit: usize) -> Result<Vec<u8>, String> {
+        #[cfg(target_os = "ios")]
+        return embedded::read_file(fs, path, limit);
+        #[cfg(not(target_os = "ios"))]
+        self.read_file_http(fs, path, limit)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn read_file_http(&self, fs: &str, path: &str, limit: usize) -> Result<Vec<u8>, String> {
         let url = format!("/%5B{}%5D/{}", url_path(fs), url_path(path.trim_start_matches('/')));
         let (status, mut bytes) = self.request("GET", &url, b"", Duration::from_secs(60), limit)?;
         if status != 200 {
@@ -236,6 +259,9 @@ pub fn start(program: &Path) -> Result<Rc, String> {
         .arg(&log)
         .arg("--log-level")
         .arg("INFO")
+        // Every service sees YA! Box, by name and version, in each request.
+        .arg("--user-agent")
+        .arg(format!("{}/{}", crate::brand::NAME, env!("CARGO_PKG_VERSION")))
         .env("RCLONE_RC_USER", &info.user)
         .env("RCLONE_RC_PASS", &info.pass)
         .stdin(Stdio::null())
@@ -278,6 +304,13 @@ pub fn start(program: &Path) -> Result<Rc, String> {
 }
 
 /// Finds the running engine or starts one; true when it was started now.
+#[cfg(target_os = "ios")]
+pub fn connect_or_start() -> Result<(Rc, bool), String> {
+    embedded::start()
+}
+
+/// Finds the running engine or starts one; true when it was started now.
+#[cfg(not(target_os = "ios"))]
 pub fn connect_or_start() -> Result<(Rc, bool), String> {
     if let Some(rc) = find_running() {
         return Ok((rc, false));
@@ -304,10 +337,78 @@ pub fn version(rc: &Rc) -> String {
     rc.call("core/version", json!({})).ok().and_then(|v| v.get("version").and_then(|s| s.as_str()).map(str::to_string)).unwrap_or_default()
 }
 
-/// The engine's program path for display.
-pub fn program_path(rc: &Rc) -> PathBuf {
-    PathBuf::from(&rc.info.program)
+/// iPhone and iPad: the engine inside YA! Box (rclone's C library, linked by build.rs from
+/// engine/bin/ios-arm64/libyaboxengine.a), called with the same requests as over HTTP.
+#[cfg(target_os = "ios")]
+mod embedded {
+    use super::{EngineInfo, Rc};
+    use serde_json::{json, Value};
+    use std::ffi::{c_char, c_int, CStr, CString};
+
+    #[repr(C)]
+    struct RpcResult {
+        output: *mut c_char,
+        status: c_int,
+    }
+
+    extern "C" {
+        fn RcloneInitialize();
+        fn RcloneRPC(method: *mut c_char, input: *mut c_char) -> RpcResult;
+        fn RcloneFreeString(s: *mut c_char);
+    }
+
+    pub fn rpc(method: &str, params: &Value) -> Result<Value, String> {
+        let m = CString::new(method).map_err(|e| e.to_string())?;
+        let input = CString::new(params.to_string()).map_err(|e| e.to_string())?;
+        // The library only reads them (its C names lack «const»).
+        let r = unsafe { RcloneRPC(m.as_ptr() as *mut c_char, input.as_ptr() as *mut c_char) };
+        let text = if r.output.is_null() {
+            String::new()
+        } else {
+            let s = unsafe { CStr::from_ptr(r.output) }.to_string_lossy().to_string();
+            unsafe { RcloneFreeString(r.output) };
+            s
+        };
+        let v: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(&text).map_err(|e| format!("{method}: {e}"))? };
+        if r.status != 200 {
+            return Err(v.get("error").and_then(|e| e.as_str()).map(str::to_string).unwrap_or_else(|| format!("{method}: {}", r.status)));
+        }
+        Ok(v)
+    }
+
+    /// Starts the engine once (its settings file in YA! Box's folder, YA! Box's name as its
+    /// user agent); true the first time.
+    pub fn start() -> Result<(Rc, bool), String> {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        let mut first = false;
+        STARTED.call_once(|| {
+            let _ = std::fs::create_dir_all(crate::paths::data_dir());
+            let _ = std::fs::create_dir_all(crate::paths::cache_dir());
+            unsafe { RcloneInitialize() };
+            first = true;
+        });
+        rpc("config/setpath", &json!({ "path": crate::paths::engine_config().display().to_string() }))?;
+        let _ = rpc("options/set", &json!({ "main": { "UserAgent": format!("{}/{}", crate::brand::NAME, env!("CARGO_PKG_VERSION")) } }));
+        let info = EngineInfo { port: 0, user: String::new(), pass: String::new(), pid: std::process::id(), program: crate::brand::NAME.into() };
+        Ok((Rc { info }, first))
+    }
+
+    /// The first `limit` bytes of a cloud's file: copied into the cache, read, and removed.
+    pub fn read_file(fs: &str, path: &str, limit: usize) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let dir = crate::paths::cache_dir().join("read");
+        let _ = std::fs::create_dir_all(&dir);
+        let name = format!("{}.part", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        rpc("operations/copyfile", &json!({ "srcFs": fs, "srcRemote": path.trim_start_matches('/'), "dstFs": dir.display().to_string(), "dstRemote": name }))?;
+        let file = dir.join(&name);
+        let mut bytes = vec![];
+        let r = std::fs::File::open(&file).and_then(|f| f.take(limit as u64).read_to_end(&mut bytes));
+        let _ = std::fs::remove_file(&file);
+        r.map_err(|e| e.to_string())?;
+        Ok(bytes)
+    }
 }
+
 
 #[cfg(test)]
 mod tests {

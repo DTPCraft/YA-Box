@@ -70,24 +70,33 @@ const (
 
 	// DefaultAuthResponseTemplate is the default template used in the authorization webserver
 	DefaultAuthResponseTemplate = `<!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
-<title>{{ if .OK }}Success!{{ else }}Failure!{{ end }}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YA! Box</title>
+<style>
+body { font: 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #1e1e1f; color: #e2e2e4; display: flex; align-items: center; justify-content: center; min-height: 90vh; margin: 0; }
+main { background: #2a2a2c; border: 1px solid #3a3a3e; border-radius: 14px; padding: 32px 40px; max-width: 520px; text-align: center; }
+h1 { font-size: 22px; margin: 0 0 10px; }
+p { color: #9a9aa0; line-height: 1.5; margin: 6px 0; }
+.ok { color: #32d15a; } .bad { color: #ff5f57; }
+</style>
 </head>
 <body>
-<h1>{{ if .OK }}Success!{{ else }}Failure!{{ end }}</h1>
-<hr>
-<pre style="width: 750px; white-space: pre-wrap;">
-{{ if eq .OK false }}
-Error: {{ .Name }}<br>
-{{ if .Description }}Description: {{ .Description }}<br>{{ end }}
-{{ if .Code }}Code: {{ .Code }}<br>{{ end }}
-{{ if .HelpURL }}Look here for help: <a href="{{ .HelpURL }}">{{ .HelpURL }}</a><br>{{ end }}
+<main>
+{{ if .OK }}
+<h1 class="ok">YA! Box ya tiene acceso</h1>
+<p>Puedes cerrar esta pestaña y volver a YA! Box.</p>
+<p>YA! Box has access now: you can close this tab and go back to YA! Box.</p>
 {{ else }}
-All done. Please go back to rclone.
+<h1 class="bad">No se pudo iniciar sesión</h1>
+<p>{{ .Name }}</p>
+{{ if .Description }}<p>{{ .Description }}</p>{{ end }}
+{{ if .Code }}<p>{{ .Code }}</p>{{ end }}
+<p>Cierra esta pestaña y pulsa «Reintentar» en YA! Box.</p>
 {{ end }}
-</pre>
+</main>
 </body>
 </html>
 `

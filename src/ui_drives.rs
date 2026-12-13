@@ -2,8 +2,8 @@
 //! every service to connect, when there is none yet) and the selected disk's inspector (space,
 //! how it mounts, its index, its connection).
 
-use crate::app::{App, Confirm, ConfirmAction, Mode};
-use crate::i18n::{t, ts};
+use crate::app::{App, Mode};
+use crate::i18n::{t, tf};
 use crate::model::{CacheMode, DriveCfg};
 use crate::providers::{Group, ALL};
 use crate::theme::{self, Tip};
@@ -26,7 +26,7 @@ impl App {
             return (b, pal.warn);
         }
         if let Some(mp) = rt.mounted {
-            return (ts(format!("Montado en {mp}"), format!("Mounted on {mp}")), pal.ok);
+            return (tf("Montado en {}", "Mounted on {}", &[&mp]), pal.ok);
         }
         if rt.error.is_some() {
             return (t("No se pudo montar", "Couldn't mount").into(), pal.danger);
@@ -41,9 +41,9 @@ impl App {
         }
         if a.total > 0 {
             let frac = a.used as f32 / a.total as f32;
-            Some((ts(format!("{} de {}", crate::fmtx::size(a.used), crate::fmtx::size(a.total)), format!("{} of {}", crate::fmtx::size(a.used), crate::fmtx::size(a.total))), frac))
+            Some((tf("{} de {}", "{} of {}", &[&crate::fmtx::size(a.used), &crate::fmtx::size(a.total)]), frac))
         } else {
-            Some((ts(format!("{} usados", crate::fmtx::size(a.used)), format!("{} used", crate::fmtx::size(a.used))), 0.0))
+            Some((tf("{} usados", "{} used", &[&crate::fmtx::size(a.used)]), 0.0))
         }
     }
 
@@ -51,14 +51,6 @@ impl App {
     pub fn drives_list(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
         let drives = self.settings.drives.clone();
-        if drives.is_empty() {
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(t("Aún no hay discos. Añade tu primera nube: Google Drive, OneDrive, Box, Dropbox…", "No disks yet. Add your first cloud: Google Drive, OneDrive, Box, Dropbox…")).size(12.0).color(pal.muted));
-            ui.add_space(8.0);
-            if theme::primary_button(ui, &pal, t("Añadir nube", "Add cloud"), true).clicked() {
-                self.open_wizard(None);
-            }
-        }
         let clouds: Vec<&DriveCfg> = drives.iter().filter(|d| d.backend != "alias").collect();
         let local: Vec<&DriveCfg> = drives.iter().filter(|d| d.backend == "alias").collect();
         for (title, list) in [(t("Nubes y servidores", "Clouds and servers"), clouds), (t("Carpetas de este equipo", "This computer's folders"), local)] {
@@ -102,17 +94,66 @@ impl App {
             }
             ui.add_space(6.0);
         }
-        if !drives.is_empty() {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if theme::tool_button(ui, &pal, "plus", t("Añadir nube", "Add cloud"), "").clicked() {
-                    self.open_wizard(None);
-                }
-                if theme::tool_button(ui, &pal, "monitor", t("Carpeta local", "Local folder"), t("Añade una carpeta de este equipo para buscar duplicados, renombrar, indexar o sincronizar", "Add a folder of this computer to find duplicates, rename, index or sync")).clicked() {
-                    self.open_wizard(Some("local"));
-                }
-            });
+        if drives.is_empty() {
+            ui.label(egui::RichText::new(t("Aún no hay discos: Archivo ▸ Añadir nube.", "No disks yet: File ▸ Add cloud.")).size(12.0).color(pal.muted));
         }
+    }
+
+    /// The options card in Discos: how the disks mount here and where they show.
+    pub fn mount_options(&mut self, ui: &mut egui::Ui) {
+        use crate::menus::Action;
+        let pal = self.pal;
+        let ctx = ui.ctx().clone();
+        if !crate::mounts::CAN_MOUNT {
+            ui.label(egui::RichText::new(self.caps.missing().unwrap_or("")).size(12.0).color(pal.muted));
+            return;
+        }
+        theme::section(ui, &pal, "how-mount", t("Cómo se montan", "How they mount"), t("Cómo aparecen las nubes en este equipo.", "How the clouds appear on this computer."), |ui| {
+            if cfg!(target_os = "macos") {
+                let mut m = self.settings.mount_method;
+                if theme::segmented(ui, &pal, &mut m, &[(crate::model::MountMethod::Auto, t("Automático", "Automatic")), (crate::model::MountMethod::Fuse, t("Disco local", "Local disk")), (crate::model::MountMethod::Nfs, t("Servidor", "Server"))], ui.available_width()) {
+                    self.action(Action::Method(m), &ctx);
+                }
+            }
+            let now = self.caps.method_label(self.settings.mount_method);
+            ui.label(egui::RichText::new(tf("Ahora: {}", "Now: {}", &[&now])).size(11.5).color(pal.ink));
+            if let Some(get) = crate::mounts::driver_to_install(&self.caps) {
+                let why = if cfg!(target_os = "macos") {
+                    t("Con macFUSE (gratuito) cada nube aparece en el Finder en Ubicaciones como un disco local, con su icono, en el Escritorio y en las ventanas Abrir y Guardar de todas las apps. Sin él, se montan como servidor.", "With macFUSE (free) each cloud shows in Finder's Locations as a local disk, with its icon, on the desktop and in every app's Open and Save windows. Without it, they mount as a server.")
+                } else {
+                    t("Hace falta para que las nubes aparezcan como discos.", "It's needed for the clouds to appear as disks.")
+                };
+                ui.label(egui::RichText::new(why).size(11.0).color(pal.warn));
+                let short = if cfg!(target_os = "macos") {
+                    t("Instalar macFUSE", "Install macFUSE")
+                } else if cfg!(windows) {
+                    t("Instalar WinFsp", "Install WinFsp")
+                } else {
+                    t("Instalar FUSE", "Install FUSE")
+                };
+                if theme::tool_button(ui, &pal, "download", short, get).clicked() {
+                    self.action(Action::GetFuse, &ctx);
+                }
+            }
+        });
+        theme::section(ui, &pal, "where-mount", t("Escritorio y arranque", "Desktop and start"), "", |ui| {
+            let mut desk = self.settings.desktop_icons;
+            if theme::checkbox(ui, &mut desk, t("Mostrar los discos en el Escritorio", "Show the disks on the desktop")).changed() {
+                self.action(Action::DesktopIcons, &ctx);
+            }
+            let mut keep = self.settings.keep_mounted;
+            if theme::checkbox(ui, &mut keep, t("Dejarlos montados al cerrar", "Keep them mounted when closing")).tip(t("El motor sigue en segundo plano para que los discos sigan disponibles", "The engine keeps running in the background so the disks stay available")).changed() {
+                self.action(Action::KeepMounted, &ctx);
+            }
+            let mut login = self.settings.start_at_login;
+            if theme::checkbox(ui, &mut login, t("Montar al iniciar sesión", "Mount at login")).tip(t("Monta los discos marcados «Montar al iniciar» al entrar en tu cuenta", "Mounts the disks marked «Mount at start» when you log in")).changed() {
+                self.action(Action::LoginItem, &ctx);
+            }
+        });
+        let n = self.settings.drives.len();
+        let mounted = self.rt.values().filter(|r| r.mounted.is_some()).count();
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(tf("{} discos · {} montados", "{} disks · {} mounted", &[&n, &mounted])).size(11.5).color(pal.muted));
     }
 
     /// The middle in Discos: the disks' cards, or the welcome.
@@ -128,25 +169,13 @@ impl App {
             let cols = ((w + 12.0) / 312.0).floor().max(1.0) as usize;
             let card_w = (w - 12.0 * (cols as f32 - 1.0)) / cols as f32;
             let card_h = 168.0;
-            let mut items: Vec<Option<&DriveCfg>> = drives.iter().map(Some).collect();
-            items.push(None);
+            let items: Vec<&DriveCfg> = drives.iter().collect();
+            let _ = &pal;
             for row in items.chunks(cols) {
                 let (rr, _) = ui.allocate_exact_size(Vec2::new(w, card_h), Sense::hover());
-                for (i, it) in row.iter().enumerate() {
+                for (i, d) in row.iter().enumerate() {
                     let r = Rect::from_min_size(Pos2::new(rr.left() + i as f32 * (card_w + 12.0), rr.top()), Vec2::new(card_w, card_h));
-                    match it {
-                        Some(d) => self.drive_card(ui, r, d),
-                        None => {
-                            let resp = ui.interact(r, ui.scope_id().with("add-card"), Sense::click());
-                            let edge = if resp.hovered() { pal.accent } else { pal.faint };
-                            ui.painter().rect_stroke(r.shrink(1.0), CornerRadius::same(12), Stroke::new(1.2, edge), egui::StrokeKind::Inside);
-                            crate::icons::paint(ui, "plus", Rect::from_center_size(r.center() - Vec2::new(0.0, 12.0), Vec2::splat(22.0)), if resp.hovered() { pal.accent } else { pal.muted });
-                            ui.painter().text(r.center() + Vec2::new(0.0, 16.0), Align2::CENTER_CENTER, t("Añadir nube o servidor", "Add a cloud or server"), FontId::proportional(13.0), if resp.hovered() { pal.accent } else { pal.muted });
-                            if resp.clicked() {
-                                self.open_wizard(None);
-                            }
-                        }
-                    }
+                    self.drive_card(ui, r, d);
                 }
                 ui.add_space(12.0);
             }
@@ -250,7 +279,7 @@ impl App {
                         }
                         let tile = Rect::from_center_size(Pos2::new(cr.center().x, cr.top() + 30.0), Vec2::splat(34.0));
                         theme::provider_tile(ui.painter(), ui.ctx(), tile, Color32::from_rgb(p.color[0], p.color[1], p.color[2]), p.icon);
-                        ui.painter().text(Pos2::new(cr.center().x, cr.bottom() - 16.0), Align2::CENTER_CENTER, p.name, FontId::proportional(12.5), pal.ink);
+                        ui.painter().text(Pos2::new(cr.center().x, cr.bottom() - 16.0), Align2::CENTER_CENTER, p.label(), FontId::proportional(12.5), pal.ink);
                         if resp.tip(crate::i18n::t(p.es, p.en)).clicked() {
                             self.open_wizard(Some(p.id));
                         }
@@ -292,19 +321,6 @@ impl App {
         if let Some(e) = &rt.error {
             ui.label(egui::RichText::new(e).size(11.0).color(pal.danger));
         }
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            if rt.mounted.is_some() {
-                if theme::tool_button(ui, &pal, "folder-open", t("Abrir", "Open"), "").clicked() {
-                    self.open_mounted(&remote, "");
-                }
-                if theme::tool_button(ui, &pal, "eject", t("Expulsar", "Eject"), "").clicked() {
-                    self.unmount(&remote);
-                }
-            } else if rt.busy.is_none() && !rt.missing && theme::primary_button(ui, &pal, t("Montar", "Mount"), self.rc.is_some()).clicked() {
-                self.mount(&remote);
-            }
-        });
         // Space.
         theme::section(ui, &pal, "space", t("Espacio", "Space"), t("Lo que usa este disco en la nube y lo que queda libre.", "What this disk uses in the cloud and what is left."), |ui| {
             match rt.about {
@@ -362,7 +378,7 @@ impl App {
             });
             theme::checkbox(ui, &mut d.auto_mount, t("Montar al iniciar", "Mount at start")).tip(t("Se monta al abrir YA! Box (y al iniciar sesión, si está activado en Ajustes)", "Mounts when YA! Box opens (and at login, if turned on in Settings)"));
             theme::checkbox(ui, &mut d.read_only, t("Solo lectura", "Read only"));
-            ui.label(egui::RichText::new(ts(format!("Método: {}", self.caps.method_label(self.settings.mount_method)), format!("Method: {}", self.caps.method_label(self.settings.mount_method)))).size(11.0).color(pal.muted));
+            ui.label(egui::RichText::new(tf("Método: {}", "Method: {}", &[&self.caps.method_label(self.settings.mount_method)])).size(11.0).color(pal.muted));
             if mounted && d != before {
                 ui.label(egui::RichText::new(t("Expulsa y vuelve a montar para aplicar los cambios.", "Eject and mount again to apply the changes.")).size(11.0).color(pal.warn));
             }
@@ -373,10 +389,11 @@ impl App {
         theme::section(ui, &pal, "dindex", t("Índice", "Index"), t("La lista de todo lo que hay en el disco, guardada en este equipo para buscar al instante y encontrar duplicados.", "The list of everything on the disk, kept on this computer to search instantly and find duplicates."), |ui| {
             match ix {
                 Some((files, bytes, at, texts)) => {
-                    ui.label(egui::RichText::new(ts(format!("{} archivos · {}", crate::fmtx::count(files), crate::fmtx::size(bytes)), format!("{} files · {}", crate::fmtx::count(files), crate::fmtx::size(bytes)))).size(12.0).color(pal.ink));
-                    let mut line = ts(format!("Actualizado {}", crate::fmtx::ago(at)), format!("Updated {}", crate::fmtx::ago(at)));
+                    ui.label(egui::RichText::new(tf("{} archivos · {}", "{} files · {}", &[&crate::fmtx::count(files), &crate::fmtx::size(bytes)])).size(12.0).color(pal.ink));
+                    let mut line = tf("Actualizado {}", "Updated {}", &[&crate::fmtx::ago(at)]);
                     if texts > 0 {
-                        line += &ts(format!(" · {texts} documentos con texto"), format!(" · {texts} documents with text"));
+                        line += " · ";
+                        line += &tf("{} documentos con texto", "{} documents with text", &[&texts]);
                     }
                     ui.label(egui::RichText::new(line).size(11.0).color(pal.muted));
                 }
@@ -403,21 +420,7 @@ impl App {
             theme::form_row(ui, &pal, t("Carpeta raíz", "Root folder"), 90.0, |ui| {
                 theme::text_field(ui, &mut d.root, t("(toda la nube)", "(the whole cloud)"), ui.available_width(), false).tip(t("Monta solo esta carpeta de la nube", "Mounts only this folder of the cloud"));
             });
-            ui.horizontal_wrapped(|ui| {
-                let browser = crate::providers::by_id(&d.provider).map(|p| p.browser).unwrap_or(false);
-                if browser && theme::tool_button(ui, &pal, "refresh-cw", t("Volver a iniciar sesión", "Sign in again"), t("Pide un acceso nuevo en el navegador (si el servicio dejó de responder)", "Asks for new access in the browser (if the service stopped answering)")).clicked() {
-                    self.reconnect(&remote);
-                }
-                if theme::tool_button(ui, &pal, "trash-2", t("Quitar", "Remove"), t("Quita este disco de YA! Box (no borra nada en la nube)", "Removes this disk from YA! Box (deletes nothing in the cloud)")).clicked() {
-                    self.confirm = Some(Confirm {
-                        title: ts(format!("¿Quitar {}?", d.label), format!("Remove {}?", d.label)),
-                        body: t("Se expulsa si está montado y YA! Box olvida la conexión y su índice. Tus archivos en la nube no se tocan.", "It is ejected if mounted, and YA! Box forgets the connection and its index. Your files in the cloud aren't touched.").into(),
-                        button: t("Quitar", "Remove").into(),
-                        danger: true,
-                        action: ConfirmAction::RemoveDrive(remote.clone()),
-                    });
-                }
-            });
+            ui.label(egui::RichText::new(t("Volver a iniciar sesión y quitar el disco: menú Discos.", "Sign in again and remove the disk: Disks menu.")).size(11.0).color(pal.muted));
         });
         if d != before {
             if let Some(slot) = self.settings.drive_mut(&remote) {
@@ -457,15 +460,14 @@ impl App {
     /// The engine's state: ready (and its version) or what went wrong.
     pub fn engine_card(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
-        theme::section(ui, &pal, "engine", t("Motor", "Engine"), t("rclone, compilado desde su código fuente dentro de YA! Box. Hace el trabajo en segundo plano.", "rclone, built from its source code inside YA! Box. It does the work in the background."), |ui| {
+        theme::section(ui, &pal, "engine", t("Motor", "Engine"), t("El motor de YA! Box hace el trabajo en segundo plano: conexiones, discos, copias y sincronización.", "YA! Box's engine does the work in the background: connections, disks, copies and sync."), |ui| {
             if let Some(e) = &self.engine_error {
                 theme::status_dot(ui, pal.danger, t("No disponible", "Not available"), &pal);
-                ui.label(egui::RichText::new(e).size(11.0).color(pal.danger));
+                ui.label(egui::RichText::new(crate::identity::brand(e)).size(11.0).color(pal.danger));
             } else if self.rc.is_some() {
-                let v = if self.engine_version.is_empty() { "…".to_string() } else { format!("rclone {}", self.engine_version.trim_end_matches("-yabox")) };
-                theme::status_dot(ui, pal.ok, &ts(format!("Listo · {v}"), format!("Ready · {v}")), &pal);
+                theme::status_dot(ui, pal.ok, t("Listo", "Ready"), &pal);
                 if self.caps_known {
-                    ui.label(egui::RichText::new(ts(format!("Monta con: {}", self.caps.method_label(self.settings.mount_method)), format!("Mounts with: {}", self.caps.method_label(self.settings.mount_method)))).size(11.0).color(pal.muted));
+                    ui.label(egui::RichText::new(tf("Monta con: {}", "Mounts with: {}", &[&self.caps.method_label(self.settings.mount_method)])).size(11.0).color(pal.muted));
                     if let Some(m) = self.caps.missing() {
                         ui.label(egui::RichText::new(m).size(11.0).color(pal.warn));
                     }

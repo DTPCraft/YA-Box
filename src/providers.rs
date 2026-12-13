@@ -140,6 +140,20 @@ pub const ALL: &[Provider] = &[
     Provider { id: "zoho", name: "Zoho WorkDrive", backend: "zoho", color: [0xE4, 0x25, 0x27], icon: "cloud", group: Group::More, browser: true, fields: &[], fixed: &[], es: "Zoho WorkDrive. Inicias sesión en el navegador.", en: "Zoho WorkDrive. You sign in in the web browser." },
 ];
 
+impl Provider {
+    /// Its name as shown, in the language in use (the services' own names stay as they are).
+    pub fn label(&self) -> &'static str {
+        use crate::i18n::t;
+        match self.id {
+            "local" => t("Carpeta de este equipo", "A folder of this computer"),
+            "crypt" => t("Carpeta cifrada", "Encrypted folder"),
+            "smb" => t("Carpeta compartida (SMB)", "Shared folder (SMB)"),
+            "s3compat" => t("Compatible con S3", "S3 compatible"),
+            _ => self.name,
+        }
+    }
+}
+
 pub fn by_id(id: &str) -> Option<&'static Provider> {
     ALL.iter().find(|p| p.id == id)
 }
@@ -156,7 +170,7 @@ pub fn look(provider: &str, backend: &str) -> ([u8; 3], &'static str) {
 
 /// A friendly name for a kind of storage (the catalogue's, else the engine's own name).
 pub fn backend_name(backend: &str) -> String {
-    by_backend(backend).map(|p| p.name.to_string()).unwrap_or_else(|| {
+    by_backend(backend).map(|p| p.label().to_string()).unwrap_or_else(|| {
         let mut c = backend.chars();
         match c.next() {
             Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),

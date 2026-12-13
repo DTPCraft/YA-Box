@@ -137,6 +137,10 @@ pub struct Settings {
     /// Folders kept alike (Comparar y sincronizar).
     pub pairs: Vec<crate::syncpairs::SyncPair>,
     pub welcome_seen: bool,
+    /// YA! Box's own keys at each service (Ajustes ▸ Identidad), by kind of storage.
+    pub identity: std::collections::HashMap<String, crate::identity::Keys>,
+    /// Mounted disks also show on the desktop (with their service's icon).
+    pub desktop_icons: bool,
 }
 
 impl Default for Settings {
@@ -155,6 +159,8 @@ impl Default for Settings {
             rename_rules: crate::rename::default_rules(),
             pairs: vec![],
             welcome_seen: false,
+            identity: Default::default(),
+            desktop_icons: true,
         }
     }
 }

@@ -1,8 +1,20 @@
 //! Sizes, dates and counts written the way people read them.
 
-use crate::i18n::{current, Lang};
+use crate::i18n::{is_es, t, tf};
 
-/// 1 536 → «1,5 KB» (Spanish) or «1.5 KB» (English); powers of 1024, as Finder and Explorer.
+/// A language's decimal mark and thousands separator: «1,5» and «12 345» in Spanish, «1.5» and
+/// «12,345» in English, «1,5» and «12.345» in German.
+fn marks(code: &str) -> (char, char) {
+    match code {
+        "en" | "zh-Hans" | "zh-Hant" | "ja" | "ko" => ('.', ','),
+        "de" | "it" | "pt" | "nl" | "da" | "id" | "vi" | "tr" | "ro" | "el" => (',', '.'),
+        // es fr sv nb fi pl cs hu ru uk
+        _ => (',', ' '),
+    }
+}
+
+/// 1 536 → «1,5 KB» (Spanish) or «1.5 KB» (English), with the decimal mark of the language in
+/// use; powers of 1024, as Finder and Explorer.
 pub fn size(bytes: i64) -> String {
     if bytes < 0 {
         return "—".into();
@@ -21,17 +33,19 @@ pub fn size(bytes: i64) -> String {
     } else {
         format!("{v:.1} {}", units[u])
     };
-    if current() == Lang::Es {
-        s.replace('.', ",")
-    } else {
+    let (dec, _) = marks(crate::i18n::current().code());
+    if dec == '.' {
         s
+    } else {
+        s.replace('.', &dec.to_string())
     }
 }
 
-/// 12345 → «12 345» (Spanish) or «12,345» (English).
+/// 12345 → «12 345» (Spanish), «12,345» (English) or «12.345» (German): the thousands separator
+/// of the language in use.
 pub fn count(n: usize) -> String {
     let s = n.to_string();
-    let sep = if current() == Lang::Es { ' ' } else { ',' };
+    let (_, sep) = marks(crate::i18n::current().code());
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i) % 3 == 0 {
@@ -42,13 +56,12 @@ pub fn count(n: usize) -> String {
     out
 }
 
-/// «1 archivo», «12 archivos» (or the English).
+/// «1 archivo», «12 archivos» (in the language in use).
 pub fn files(n: usize) -> String {
-    match (current(), n) {
-        (Lang::Es, 1) => "1 archivo".into(),
-        (Lang::Es, _) => format!("{} archivos", count(n)),
-        (Lang::En, 1) => "1 file".into(),
-        (Lang::En, _) => format!("{} files", count(n)),
+    if n == 1 {
+        tf("1 archivo", "1 file", &[])
+    } else {
+        tf("{} archivos", "{} files", &[&count(n)])
     }
 }
 
@@ -80,7 +93,7 @@ pub fn date(secs: i64) -> String {
         return "—".into();
     }
     let (y, m, d, h, mi, _) = parts(secs + local_offset());
-    if current() == Lang::Es {
+    if is_es() {
         format!("{d:02}/{m:02}/{y} {h:02}:{mi:02}")
     } else {
         format!("{y}-{m:02}-{d:02} {h:02}:{mi:02}")
@@ -148,23 +161,22 @@ pub fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
-/// «hace 5 min», «hace 2 h», «hace 3 días» (or the English).
+/// «hace 5 min», «hace 2 h», «hace 3 días» (in the language in use).
 pub fn ago(secs: i64) -> String {
     if secs <= 0 {
-        return crate::i18n::t("nunca", "never").into();
+        return t("nunca", "never").into();
     }
     let d = (now_secs() - secs).max(0);
-    let es = current() == Lang::Es;
     if d < 60 {
-        (if es { "ahora mismo" } else { "just now" }).into()
+        t("ahora mismo", "just now").into()
     } else if d < 3600 {
-        if es { format!("hace {} min", d / 60) } else { format!("{} min ago", d / 60) }
+        tf("hace {} min", "{} min ago", &[&(d / 60)])
     } else if d < 86_400 {
-        if es { format!("hace {} h", d / 3600) } else { format!("{} h ago", d / 3600) }
-    } else if es {
-        format!("hace {} días", d / 86_400)
+        tf("hace {} h", "{} h ago", &[&(d / 3600)])
+    } else if d < 2 * 86_400 {
+        tf("hace 1 día", "1 day ago", &[])
     } else {
-        format!("{} days ago", d / 86_400)
+        tf("hace {} días", "{} days ago", &[&(d / 86_400)])
     }
 }
 
@@ -175,5 +187,15 @@ mod tests {
         let s = super::parse_rfc3339("2026-12-12T00:59:50.104004260-05:00");
         assert_eq!(super::parts(s), (2026, 12, 12, 5, 59, 50));
         assert_eq!(super::parse_rfc3339("1970-01-01T00:00:00Z"), 0);
+    }
+
+    #[test]
+    fn number_marks() {
+        assert_eq!(super::marks("en"), ('.', ','));
+        assert_eq!(super::marks("ja"), ('.', ','));
+        assert_eq!(super::marks("de"), (',', '.'));
+        assert_eq!(super::marks("el"), (',', '.'));
+        assert_eq!(super::marks("es"), (',', ' '));
+        assert_eq!(super::marks("uk"), (',', ' '));
     }
 }
