@@ -132,6 +132,39 @@ impl Diff {
     }
 }
 
+/// What a desktop leaves in every folder it shows (Finder's .DS_Store and ._ files, Windows'
+/// Thumbs.db and desktop.ini, the hidden folders of a Mac's disks): never compared, synced or
+/// copied between clouds. Some services refuse them (Dropbox), and one refused file stopped a
+/// whole two-way sync («bisync aborted»).
+pub fn junk_filter() -> Value {
+    json!({
+        "ExcludeRule": [
+            ".DS_Store", "._*", "Thumbs.db", "desktop.ini", ".dropbox", ".dropbox.attr",
+            ".Spotlight-V100/**", ".Trashes/**", ".fseventsd/**", ".TemporaryItems/**", ".DocumentRevisions-V100/**"
+        ],
+        "IgnoreCase": true
+    })
+}
+
+/// The engine's message for a sync that stopped, in plain words.
+pub fn explain_error(e: &str) -> String {
+    if let Some(text) = crate::identity::explain(e) {
+        return text;
+    }
+    let lower = e.to_lowercase();
+    if lower.contains("must run --resync") || lower.contains("bisync aborted") {
+        return crate::i18n::tf(
+            "La sincronización se detuvo a mitad ({}). La próxima vez YA! Box vuelve a comparar las dos carpetas enteras.",
+            "The sync stopped half way ({}). Next time YA! Box compares both folders in full again.",
+            &[&e.lines().next().unwrap_or(e)],
+        );
+    }
+    if lower.contains("disallowed - not uploading") {
+        return crate::i18n::tf("Ese servicio no admite el nombre de un archivo: {}", "That service doesn't accept a file's name: {}", &[&e]);
+    }
+    e.to_string()
+}
+
 /// Compares the two folders: every file, and where it is (rclone's check, combined report).
 pub fn compare(rc: &Rc, pair: &SyncPair, cancel: &AtomicBool) -> Result<Vec<(Diff, String)>, String> {
     let params = json!({
@@ -144,6 +177,7 @@ pub fn compare(rc: &Rc, pair: &SyncPair, cancel: &AtomicBool) -> Result<Vec<(Dif
         "missingOnDst": true,
         "differ": true,
         "error": true,
+        "_filter": junk_filter(),
     });
     // Differences are not a failure here (the engine says success: false): the report is the point.
     let out = rc.call_job("operations/check", params, cancel, |_| {})?;
@@ -215,6 +249,7 @@ pub fn run(rc: &Rc, pair: &SyncPair, dry_run: bool, cancel: &AtomicBool, tick: &
                 "workdir": workdir.display().to_string(),
                 "_group": group,
                 "_config": cfg,
+                "_filter": junk_filter(),
             });
             if !pair.ready {
                 p["resyncMode"] = json!(if pair.conflict == Conflict::PathB { "path2" } else if pair.conflict == Conflict::PathA { "path1" } else { "newer" });
@@ -224,8 +259,8 @@ pub fn run(rc: &Rc, pair: &SyncPair, dry_run: bool, cancel: &AtomicBool, tick: &
             }
             rc.call_job("sync/bisync", p, cancel, |st| tick(st))?
         }
-        SyncMode::Mirror => rc.call_job("sync/sync", json!({ "srcFs": a, "dstFs": b, "createEmptySrcDirs": true, "_group": group, "_config": cfg }), cancel, |st| tick(st))?,
-        SyncMode::Copy => rc.call_job("sync/copy", json!({ "srcFs": a, "dstFs": b, "createEmptySrcDirs": true, "_group": group, "_config": cfg }), cancel, |st| tick(st))?,
+        SyncMode::Mirror => rc.call_job("sync/sync", json!({ "srcFs": a, "dstFs": b, "createEmptySrcDirs": true, "_group": group, "_config": cfg, "_filter": junk_filter() }), cancel, |st| tick(st))?,
+        SyncMode::Copy => rc.call_job("sync/copy", json!({ "srcFs": a, "dstFs": b, "createEmptySrcDirs": true, "_group": group, "_config": cfg, "_filter": junk_filter() }), cancel, |st| tick(st))?,
     };
     let _ = out;
     // What moved, from the job's own stats.

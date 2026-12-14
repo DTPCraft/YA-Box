@@ -46,33 +46,6 @@ env:
   YABOX_ZOHO_CLIENT_SECRET: ${{ secrets.YABOX_ZOHO_CLIENT_SECRET }}
 
 jobs:
-  pruebas:
-    name: Pruebas (código y motor)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: engine/rclone/go.mod
-          cache-dependency-path: engine/rclone/go.sum
-      - name: FUSE
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fuse3
-      - name: Pruebas del código
-        run: cargo test
-      - name: El motor
-        run: bash engine/build-engine.sh
-      - name: El motor arranca
-        run: cargo run --release -- --selftest
-      - name: Todo de verdad con carpetas de prueba
-        # Indexing, duplicates, renaming, comparing and two-way sync always run; the mount step
-        # needs FUSE inside GitHub's machine, which may not allow it.
-        continue-on-error: true
-        run: cargo run --release -- --selftest-full "$RUNNER_TEMP/yabox-selftest"
-
   macos:
     name: macOS (Apple Silicon e Intel) · .dmg
     runs-on: macos-latest
@@ -159,6 +132,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Pruebas del código
+        # The checks of the code (idiomas, renaming, duplicates, dates…), a minute here instead of
+        # a job of their own; each installer below is also tried with YA! Box and its engine.
+        run: cargo test
       - name: Compilar los dos programas, los dos motores y el .deb
         run: bash packaging/linux/build-deb.sh
       - name: Probar la instalación en un PC (amd64)
@@ -270,7 +247,7 @@ jobs:
     name: Publicar la versión
     # Only for tags like v0.2.0 (GitHub Desktop: History, right-click a change, Create Tag…).
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [pruebas, macos, windows, linux, ios, android]
+    needs: [macos, windows, linux, ios, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

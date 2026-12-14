@@ -10,7 +10,9 @@
 .vscode/
 .DS_Store
 *.swp
-# Never commit signing keys or certificates.
+# Never commit signing keys or certificates, nor YA! Box's keys at the services (they go in
+# GitHub's secrets; claves-servicios.env.ejemplo shows the names).
+/claves-servicios.env
 *.keystore
 *.jks
 *.p12

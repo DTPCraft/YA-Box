@@ -141,6 +141,12 @@ pub const ALL: &[Provider] = &[
 ];
 
 impl Provider {
+    /// How it is drawn on its tile and its disk's icon: `brand:<id>` for a service with its logo
+    /// and colour (brands.rs), else the line icon of its kind.
+    pub fn symbol(&self) -> &'static str {
+        crate::brands::symbol(self.id).unwrap_or(self.icon)
+    }
+
     /// Its name as shown, in the language in use (the services' own names stay as they are).
     pub fn label(&self) -> &'static str {
         use crate::i18n::t;
@@ -163,9 +169,10 @@ pub fn by_backend(backend: &str) -> Option<&'static Provider> {
     ALL.iter().find(|p| p.backend == backend)
 }
 
-/// How a disk of this kind of storage is shown: colour and icon (a neutral grey for the rest).
+/// How a disk of this kind of storage is shown: colour and symbol (its letters or a line icon; a
+/// neutral grey disk for the rest).
 pub fn look(provider: &str, backend: &str) -> ([u8; 3], &'static str) {
-    by_id(provider).or_else(|| by_backend(backend)).map(|p| (p.color, p.icon)).unwrap_or(([0x7A, 0x7A, 0x84], "hard-drive"))
+    by_id(provider).or_else(|| by_backend(backend)).map(|p| (p.color, p.symbol())).unwrap_or(([0x7A, 0x7A, 0x84], "hard-drive"))
 }
 
 /// A friendly name for a kind of storage (the catalogue's, else the engine's own name).

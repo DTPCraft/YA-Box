@@ -34,6 +34,10 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # YA! Box's icons are drawn from the SVG files in assets/ (Lucide's line, as in YA! Font and YA! Design).
 resvg = { version = "0.49", default-features = false }
+# The letters on each service's disk icon, drawn from the system's own font.
+ttf-parser = "0.25"
+# The system's fonts mapped from the disk instead of copied into memory (only what is drawn is read).
+memmap2 = "0.9"
 # Patterns in the bulk renamer (find and replace with regular expressions).
 regex = "1"
 # The text inside Word, LibreOffice and PowerPoint files, for the index of contents.

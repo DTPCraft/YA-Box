@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"path"
 	"runtime"
+	"strings"
 
 	"github.com/rclone/rclone/cmd/mountlib"
 	"github.com/rclone/rclone/cmd/serve/nfs"
@@ -90,7 +92,17 @@ func mount(VFS *vfs.VFS, mountpoint string, opt *mountlib.Options) (asyncerrors 
 	}
 	cmd = append(cmd, mountBin)
 	cmd = append(cmd, options...)
-	cmd = append(cmd, "localhost:"+mountPath, mountpoint)
+	// With a volume name the root is mounted by that name: macOS names an NFS volume after the
+	// path it mounts, so the disk shows as itself and not as the server («localhost»).
+	source := "localhost:" + mountPath
+	if mountPath == "/" && opt.VolumeName != "" {
+		alias := strings.TrimPrefix(path.Clean("/"+opt.VolumeName), "/")
+		if alias != "" && alias != "." {
+			s.SetRootAlias(alias)
+			source = "localhost:/" + alias
+		}
+	}
+	cmd = append(cmd, source, mountpoint)
 	fs.Debugf(nil, "Running mount command: %q", cmd)
 
 	out, err := exec.Command(cmd[0], cmd[1:]...).CombinedOutput()

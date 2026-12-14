@@ -54,6 +54,26 @@ fn main() {
     table.push_str("];\n");
     std::fs::write(std::path::Path::new(&out_dir).join("i18n_table.rs"), table).unwrap();
 
+    // YA! Box's own keys at each service, built into the program (so nobody who installs it has
+    // to give any, as with CloudMounter or ExpanDrive): from the build's environment (GitHub's
+    // secrets) or, for builds on this computer, from claves-servicios.env (not uploaded).
+    let keys_file = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("claves-servicios.env");
+    println!("cargo:rerun-if-changed={}", keys_file.display());
+    if let Ok(text) = std::fs::read_to_string(&keys_file) {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('#') {
+                continue;
+            }
+            let Some((name, value)) = line.split_once('=') else { continue };
+            let (name, value) = (name.trim(), value.trim().trim_matches('"'));
+            let wanted = name.starts_with("YABOX_") && (name.ends_with("_CLIENT_ID") || name.ends_with("_CLIENT_SECRET"));
+            println!("cargo:rerun-if-env-changed={name}");
+            if wanted && !value.is_empty() && std::env::var(name).map(|v| v.is_empty()).unwrap_or(true) {
+                println!("cargo:rustc-env={name}={value}");
+            }
+        }
+    }
     // iPhone and iPad: the engine is built into the app (engine/build-engine.sh ios makes
     // engine/bin/ios-arm64/libyaboxengine.a), with the system libraries it calls.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {

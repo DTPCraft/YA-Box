@@ -82,6 +82,8 @@ impl App {
                     }
                 }
                 let double = resp.double_clicked();
+                // Right click: the disk's own menu.
+                self.disk_context_menu(&resp, &d.remote);
                 if resp.tip(&state).clicked() {
                     let remote = d.remote.clone();
                     self.select_drive(&remote);
@@ -197,6 +199,8 @@ impl App {
             self.select_drive(&d.remote);
             self.set_mode(Mode::Browse);
         }
+        // Right click: the disk's own menu.
+        self.disk_context_menu(&bg, &d.remote);
         let (c, icon) = crate::providers::look(&d.provider, &d.backend);
         let tile = Rect::from_min_size(r.min + Vec2::new(16.0, 16.0), Vec2::splat(44.0));
         theme::provider_tile(ui.painter(), ui.ctx(), tile, Color32::from_rgb(c[0], c[1], c[2]), icon);
@@ -278,7 +282,7 @@ impl App {
                             ui.painter().rect_stroke(cr, CornerRadius::same(12), Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
                         }
                         let tile = Rect::from_center_size(Pos2::new(cr.center().x, cr.top() + 30.0), Vec2::splat(34.0));
-                        theme::provider_tile(ui.painter(), ui.ctx(), tile, Color32::from_rgb(p.color[0], p.color[1], p.color[2]), p.icon);
+                        theme::provider_tile(ui.painter(), ui.ctx(), tile, Color32::from_rgb(p.color[0], p.color[1], p.color[2]), p.symbol());
                         ui.painter().text(Pos2::new(cr.center().x, cr.bottom() - 16.0), Align2::CENTER_CENTER, p.label(), FontId::proportional(12.5), pal.ink);
                         if resp.tip(crate::i18n::t(p.es, p.en)).clicked() {
                             self.open_wizard(Some(p.id));

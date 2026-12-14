@@ -2,9 +2,16 @@
 
 `rclone/` es una copia del código fuente de [rclone](https://github.com/rclone/rclone)
 (versión `v1.76.1`, la de `rclone/VERSION`), licencia MIT (`rclone/COPYING`). YA! Box lo usa tal cual
-salvo en un punto: la página que el navegador muestra al terminar de iniciar sesión en un servicio
-es la de YA! Box (`rclone/lib/oauthutil/oauthutil.go`, `DefaultAuthResponseTemplate`), para que en
-ningún sitio aparezca otro nombre.
+salvo en estos puntos:
+
+- La página que el navegador muestra al terminar de iniciar sesión en un servicio es la de YA! Box
+  (`rclone/lib/oauthutil/oauthutil.go`, `DefaultAuthResponseTemplate`), para que en ningún sitio
+  aparezca otro nombre.
+- Montaje con el NFS del Mac (`rclone/cmd/nfsmount/nfsmount.go` y `rclone/cmd/serve/nfs/`): con un
+  nombre de volumen, el disco se monta por ese nombre (`localhost:/<nombre>`, que el servidor acepta
+  como su raíz), así el Finder lo muestra como «Google Drive» y no como «localhost»; y el servidor no
+  deja crear ni reescribir los archivos que el Finder y Windows dejan en cada carpeta (`.DS_Store`,
+  `._…`, `Thumbs.db`, `desktop.ini`), que algunas nubes rechazan.
 
 `build-engine.sh` lo compila como `yabox-engine` en `bin/<sistema>-<procesador>/`:
 
@@ -41,8 +48,8 @@ espacio), `sync/bisync`, `sync/sync` y `sync/copy` (sincronizar), `operations/ch
 
 1. Copia el código de la versión nueva en `rclone/` (por ejemplo
    `git clone --depth 1 --branch v1.77.0 https://github.com/rclone/rclone`, sin su carpeta `.git`).
-2. Vuelve a poner la página de YA! Box en `rclone/lib/oauthutil/oauthutil.go` (la plantilla
-   `DefaultAuthResponseTemplate`; la anterior está en el historial de Git).
+2. Vuelve a poner los cambios de YA! Box de la lista de arriba (la página de
+   `oauthutil.go` y los del NFS); los anteriores están en el historial de Git.
 3. Compila el motor (`engine/build-engine.sh`) y prueba YA! Box con
    `YABox --selftest-full <carpeta vacía>`.
 4. Si `rclone/go.mod` pide una versión de Go más nueva, actualízala en tu equipo; GitHub la lee del

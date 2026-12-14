@@ -32,6 +32,12 @@ pub enum Action {
     IndexDisk(String),
     Reconnect(String),
     RemoveDisk(String),
+    /// A disk's own menu (right click on it).
+    Explore(String),
+    DupesIn(String),
+    RenameIn(String),
+    CopyPath(String),
+    DiskInfo(String),
     MountAll,
     UnmountAll,
     Method(MountMethod),
@@ -175,6 +181,55 @@ pub fn draw_menu_items(ui: &mut egui::Ui, items: &[MItem], chosen: &mut Option<A
 }
 
 impl App {
+    /// A disk's own menu, on a right click on it anywhere it is shown: what can be done with that
+    /// disk now (the same commands as the Discos menu, and a few that only make sense for one).
+    pub fn disk_menu_items(&self, remote: &str) -> Vec<MItem> {
+        let Some(d) = self.drive(remote) else { return vec![] };
+        let r = remote.to_string();
+        let mounted = self.is_mounted(remote);
+        let busy = self.rt(remote).busy.is_some();
+        let browser = crate::providers::by_id(&d.provider).map(|p| p.browser).unwrap_or(false);
+        let mut items = vec![];
+        if crate::mounts::CAN_MOUNT {
+            if mounted {
+                items.push(on(t("Abrir en el Finder o el Explorador", "Open in Finder or Explorer"), Action::OpenDisk(r.clone()), None, true));
+                items.push(on(t("Expulsar", "Eject"), Action::Unmount(r.clone()), None, !busy));
+            } else {
+                items.push(on(t("Montar", "Mount"), Action::Mount(r.clone()), None, self.rc.is_some() && !busy));
+            }
+        }
+        items.push(a(t("Explorar", "Browse"), Action::Explore(r.clone()), None));
+        items.push(MItem::Sep);
+        items.push(a(t("Indexar ahora", "Index now"), Action::IndexDisk(r.clone()), None));
+        items.push(on(t("Buscar duplicados en este disco", "Find duplicates on this disk"), Action::DupesIn(r.clone()), None, self.dupes.running.is_none()));
+        items.push(a(t("Renombrar archivos…", "Rename files…"), Action::RenameIn(r.clone()), None));
+        if mounted {
+            items.push(a(t("Copiar la ruta", "Copy the path"), Action::CopyPath(r.clone()), None));
+        }
+        items.push(MItem::Sep);
+        if browser {
+            items.push(a(t("Volver a iniciar sesión…", "Sign in again…"), Action::Reconnect(r.clone()), None));
+        }
+        items.push(a(t("Información del disco", "Disk information"), Action::DiskInfo(r.clone()), None));
+        items.push(MItem::Sep);
+        items.push(a(&tf("Quitar «{}»…", "Remove «{}»…", &[&d.label]), Action::RemoveDisk(r), None));
+        items
+    }
+
+    /// Opens a disk's menu on a right click on `resp`; the chosen command runs at once.
+    pub fn disk_context_menu(&mut self, resp: &egui::Response, remote: &str) {
+        let items = self.disk_menu_items(remote);
+        let mut chosen = None;
+        resp.context_menu(|ui| {
+            ui.set_min_width(230.0);
+            draw_items(ui, &items, &mut chosen);
+        });
+        if let Some(act) = chosen {
+            let ctx = resp.ctx.clone();
+            self.action(act, &ctx);
+        }
+    }
+
     /// What the drawer's chevron lists: the panels that can be shown or hidden.
     pub fn view_items(&self) -> Vec<MItem> {
         let st = &self.settings;
@@ -344,6 +399,34 @@ impl App {
             Action::OpenDisk(r) => self.open_mounted(&r, ""),
             Action::IndexDisk(r) => self.start_index(&r),
             Action::Reconnect(r) => self.reconnect(&r),
+            Action::Explore(r) => {
+                self.select_drive(&r);
+                self.set_mode(Mode::Browse);
+            }
+            Action::DupesIn(r) => {
+                self.dupes.scope = std::iter::once(r).collect();
+                self.set_mode(Mode::Dupes);
+                self.find_dupes();
+            }
+            Action::RenameIn(r) => {
+                self.ren.remote = r;
+                self.ren.folder.clear();
+                self.set_mode(Mode::Rename);
+                self.load_rename_files();
+            }
+            Action::CopyPath(r) => {
+                if let Some(mp) = self.rt(&r).mounted.clone() {
+                    ctx.copy_text(mp);
+                    self.toast(t("Ruta copiada.", "Path copied."), false);
+                }
+            }
+            Action::DiskInfo(r) => {
+                self.select_drive(&r);
+                if !self.settings.right_open {
+                    self.settings.right_open = true;
+                    self.save();
+                }
+            }
             Action::RemoveDisk(r) => {
                 if let Some(d) = self.drive(&r).cloned() {
                     self.confirm = Some(Confirm {
@@ -456,14 +539,7 @@ impl App {
                 self.save();
             }
             Action::EngineLog => crate::mounts::open_folder(&crate::paths::engine_log().display().to_string()),
-            Action::Guide => {
-                let local = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("IDENTIDAD-ANTE-LOS-SERVICIOS.md");
-                if local.exists() {
-                    crate::mounts::open_folder(&local.display().to_string());
-                } else {
-                    crate::mounts::open_url("https://github.com/DTPCraft/YA-Box/blob/main/IDENTIDAD-ANTE-LOS-SERVICIOS.md");
-                }
-            }
+            Action::Guide => crate::identity::open_guide(),
         }
     }
 

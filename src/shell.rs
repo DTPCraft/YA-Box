@@ -21,6 +21,12 @@ pub const GAP: f32 = 10.0;
 
 impl App {
     fn apply_look(&mut self, ctx: &egui::Context) {
+        // The system's own appearance: the mounted disks' icons (Explorer, the desktop) follow it.
+        if let Some(system) = ctx.system_theme() {
+            if theme::set_system_dark(system == egui::Theme::Dark) && self.frame > 1 {
+                self.refresh_desktop_icons();
+            }
+        }
         let dark = match self.settings.look {
             Look::Dark => true,
             Look::Light => false,
@@ -37,7 +43,15 @@ impl App {
         let now = ctx.input(|i| i.time);
         let busy = self.rt.values().any(|r| r.busy.is_some()) || !self.index_ui.busy.is_empty() || self.sync.running.is_some() || self.dupes.running.is_some() || self.ren.running.is_some();
         let transferring = self.stats.as_ref().and_then(|s| s.get("transferring")).and_then(|a| a.as_array()).map(|a| !a.is_empty()).unwrap_or(false);
-        let every = if busy || transferring { 1.0 } else { 4.0 };
+        // Less often when nothing is mounted or moving (the window then barely wakes up).
+        let mounted = self.rt.values().any(|r| r.mounted.is_some());
+        let every = if busy || transferring {
+            1.0
+        } else if mounted {
+            4.0
+        } else {
+            10.0
+        };
         if self.rc.is_some() && now - self.last_poll > every {
             self.last_poll = now;
             self.poll_mounts();

@@ -31,12 +31,24 @@ $want = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 0xAA64 } else { 0x8664 }
 Check "el programa es el de este procesador ($env:PROCESSOR_ARCHITECTURE)" ((Get-Machine $Exe) -eq $want)
 Check 'el motor es el de este procesador' ((Get-Machine $Engine) -eq $want)
 Check 'no necesita el Visual C++ Redistributable' (@(Get-VcRuntimeImports $Exe).Count -eq 0)
-$version = & $Exe --version
-Check "arranca: $version" ($version -like 'YA! Box *')
+# YA! Box is a windowed program: PowerShell doesn't wait for those with `& program`, so each run
+# waits here for it to end and reads what it wrote from a file.
+function Run-YABox([string[]]$Arguments) {
+    $out = Join-Path $env:TEMP "yabox-check-out-$([guid]::NewGuid()).txt"
+    $err = "$out.err"
+    $proc = Start-Process -FilePath $Exe -ArgumentList $Arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+    $text = ((Get-Content $out -Raw -ErrorAction SilentlyContinue) + (Get-Content $err -Raw -ErrorAction SilentlyContinue))
+    Remove-Item $out, $err -ErrorAction SilentlyContinue
+    return @{ Code = $proc.ExitCode; Text = "$text".Trim() }
+}
+$r = Run-YABox @('--version')
+$version = ($r.Text -split "`r?`n")[0]
+Check "arranca: $version" ([bool]($version -like 'YA! Box *'))
 # The engine's own check, with its settings in a folder of its own.
 $env:YABOX_HOME = Join-Path $env:TEMP 'yabox-check-home'
-& $Exe --selftest | Out-Host
-Check 'el motor arranca y responde' ($LASTEXITCODE -eq 0)
+$r = Run-YABox @('--selftest')
+Write-Host $r.Text
+Check 'el motor arranca y responde' ($r.Code -eq 0)
 Remove-Item Env:YABOX_HOME
 
 $Uninstaller = Join-Path $Dir 'unins000.exe'

@@ -483,6 +483,8 @@ impl App {
                         self.toast(tf("{} montado en {}", "{} mounted on {}", &[&label, &mp]), false);
                     }
                     Err(err) => {
+                        // The service's own errors about YA! Box's key, with their fix.
+                        let err = crate::identity::explain(&err).unwrap_or(err);
                         e.error = Some(err.clone());
                         self.toast(tf("No se pudo montar {}: {}", "Couldn't mount {}: {}", &[&label, &err]), true);
                     }
@@ -528,7 +530,7 @@ impl App {
                         }
                         Err(e) => {
                             self.browse.items.clear();
-                            self.browse.error = Some(e);
+                            self.browse.error = Some(crate::identity::explain(&e).unwrap_or(e));
                         }
                     }
                 }
@@ -659,10 +661,19 @@ impl App {
                             }
                             p.last_result = summary.clone();
                         }
-                        Err(e) => p.last_result = format!("Error: {e}"),
+                        Err(e) => {
+                            // A two-way sync that stopped half way starts over from a full
+                            // comparison next time (the engine asks for it).
+                            let lower = e.to_lowercase();
+                            if lower.contains("resync") || lower.contains("bisync aborted") {
+                                p.ready = false;
+                            }
+                            p.last_result = format!("Error: {e}");
+                        }
                     }
                 }
                 self.save();
+                let res = res.map_err(|e| crate::syncpairs::explain_error(&e));
                 match res {
                     Ok(s) => {
                         let msg = if dry { tf("Simulación: {}", "Dry run: {}", &[&s]) } else { tf("Sincronizado: {}", "Synced: {}", &[&s]) };
@@ -706,6 +717,24 @@ impl App {
     /// checked with something in it.
     fn shot_mode_actions(&mut self) {
         let Ok(mode) = std::env::var("YABOX_SHOT_MODE") else { return };
+        // signin:<service>: the wizard waiting for the sign-in in the browser.
+        if let Some(id) = mode.strip_prefix("signin:") {
+            self.open_wizard(Some(id));
+            if let Some(w) = self.wizard.as_mut() {
+                w.step = crate::ui_add::Step::Working;
+                w.signin_state = "*oauth".into();
+                w.status = t("Inicia sesión en la pestaña del navegador que se ha abierto y da permiso a YA! Box. Vuelve aquí al terminar.", "Sign in in the browser tab that opened and allow YA! Box. Come back here when you're done.").into();
+            }
+            return;
+        }
+        // keys:<service>: the wizard's step that asks for YA! Box's own key there.
+        if let Some(id) = mode.strip_prefix("keys:") {
+            self.open_wizard(Some(id));
+            if let Some(w) = self.wizard.as_mut() {
+                w.step = crate::ui_add::Step::Keys;
+            }
+            return;
+        }
         if let Some(id) = mode.strip_prefix("add") {
             let id = id.trim_start_matches(':');
             self.open_wizard(if id.is_empty() { None } else { Some(id) });
@@ -826,6 +855,9 @@ impl App {
         let mp = plan.mount_point.clone();
         let params = plan.params;
         self.work(move |rc, tx| {
+            // Finder files left waiting in this disk's cache (from before they were refused) would
+            // be retried for ever: they go first.
+            crate::mounts::purge_cache_junk(&r);
             let res = rc.call_timeout("mount/mount", &params, std::time::Duration::from_secs(90)).map(|v| v.get("mountPoint").and_then(|m| m.as_str()).unwrap_or(&mp).to_string());
             if res.is_err() {
                 crate::mounts::tidy(&mp);

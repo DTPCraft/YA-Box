@@ -77,10 +77,21 @@ func (f *FS) ReadDir(p string) (dir []os.FileInfo, err error) {
 	return dir, nil
 }
 
+// desktopJunk reports whether name is a file a desktop keeps for itself on every folder it
+// shows (Finder's .DS_Store and AppleDouble ._ files, Windows' Thumbs.db and desktop.ini). Some
+// clouds refuse them and the rest fill up with them, so they aren't created on the disk.
+func desktopJunk(name string) bool {
+	base := strings.ToLower(path.Base(name))
+	return base == ".ds_store" || strings.HasPrefix(base, "._") || base == "thumbs.db" || base == "desktop.ini"
+}
+
 // Create implements creating new files
 func (f *FS) Create(filename string) (node billy.File, err error) {
 	filename = f.fullPath(filename)
 	defer log.Trace(filename, "")("%v, err=%v", &node, &err)
+	if desktopJunk(filename) {
+		return nil, os.ErrPermission
+	}
 	return f.vfs.Create(filename)
 }
 
@@ -95,6 +106,10 @@ func (f *FS) Open(filename string) (node billy.File, err error) {
 func (f *FS) OpenFile(filename string, flag int, perm os.FileMode) (node billy.File, err error) {
 	filename = f.fullPath(filename)
 	defer log.Trace(filename, "flag=0x%X, perm=%v", flag, perm)("%v, err=%v", &node, &err)
+	// Neither made nor rewritten (one already in the cloud stays as it is, and can be read).
+	if flag&(os.O_CREATE|os.O_WRONLY|os.O_RDWR|os.O_TRUNC|os.O_APPEND) != 0 && desktopJunk(filename) {
+		return nil, os.ErrPermission
+	}
 	return f.vfs.OpenFile(filename, flag, perm)
 }
 
@@ -115,6 +130,9 @@ func (f *FS) Rename(oldpath, newpath string) (err error) {
 	oldpath = f.fullPath(oldpath)
 	newpath = f.fullPath(newpath)
 	defer log.Trace(oldpath, "newpath=%q", newpath)("err=%v", &err)
+	if desktopJunk(newpath) {
+		return os.ErrPermission
+	}
 	return f.vfs.Rename(oldpath, newpath)
 }
 

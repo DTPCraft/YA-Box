@@ -30,20 +30,49 @@ error (como el AADSTS165000 de Microsoft), **Reintentar** la cierra y abre una n
 ## Identidad ante los servicios
 
 Cada página de inicio de sesión dice **«YA! Box»** cuando YA! Box usa sus propias claves en ese
-servicio (Google ya no acepta otras). Se consiguen gratis registrando YA! Box una vez en la consola
-de cada servicio: [IDENTIDAD-ANTE-LOS-SERVICIOS.md](IDENTIDAD-ANTE-LOS-SERVICIOS.md) lo explica paso
-a paso. Se ponen en **Ayuda ▸ Identidad de YA! Box…** o, para que los instaladores las lleven
-dentro, en los secretos del repositorio de GitHub. Además, cada petición del motor lleva el nombre
+servicio (Google ya no acepta otras). **Mientras no las tenga, el servicio muestra el nombre del
+motor libre que YA! Box lleva dentro**: las claves no se pueden inventar, las da cada servicio al
+registrar la app con tu cuenta. Se consiguen gratis registrando YA! Box una vez en la consola de
+cada servicio: [IDENTIDAD-ANTE-LOS-SERVICIOS.md](IDENTIDAD-ANTE-LOS-SERVICIOS.md) lo explica paso a
+paso, y el asistente de **Añadir nube** las pide antes del primer inicio de sesión en cada servicio
+(con los tres pasos, la dirección de vuelta y el botón **Abrir consola**). Se guardan en **Ayuda ▸
+Identidad de YA! Box…** o, para que los instaladores las lleven dentro, en los secretos del
+repositorio de GitHub; los discos ya conectados pasan a ellas con **Discos ▸ Volver a iniciar
+sesión**. Además, cada petición del motor lleva el nombre
 «YA! Box/versión» y la página que aparece al terminar de iniciar sesión es la de YA! Box.
 
 ## Cómo se montan los discos
 
 | Sistema | Cómo | Dónde aparecen | Qué hace falta |
 | --- | --- | --- | --- |
-| macOS | con **macFUSE** (o FUSE-T): un disco local en `/Volumes` | en **Ubicaciones** de la barra lateral del Finder, en el Escritorio con el icono del servicio y en Abrir y Guardar de todas las apps | macFUSE, gratuito: **Discos ▸ Instalar macFUSE** |
-| macOS sin macFUSE | con el NFS que trae el Mac, en `~/YA! Box/<disco>` | como servidor de red («localhost») | nada |
-| Windows | como unidad (letra automática o la que elijas), local o de red | en **Este equipo** y la barra del Explorador con el icono y el nombre del servicio, un acceso en el Escritorio y en Abrir y Guardar | WinFsp, gratuito: el instalador lo ofrece |
-| Linux | con FUSE, en `~/YA! Box/<disco>` | en el gestor de archivos y un lanzador con su icono en el Escritorio | el paquete `fuse3` (el .deb lo pide) |
+| macOS | con **macFUSE** (o FUSE-T): cada nube es un disco local propio, con su nombre (su carpeta está en `~/YA! Box/<disco>`) | cada una por separado en **Ubicaciones** de la barra lateral del Finder, en el Escritorio con su icono y en Abrir y Guardar de todas las apps | macFUSE, gratuito: **Discos ▸ Instalar macFUSE** |
+| macOS sin macFUSE | con el NFS que trae el Mac, en `~/YA! Box/<disco>` | todas juntas como un servidor de red («localhost») | nada |
+| Windows | como unidad (letra automática o la que elijas), local o de red | en **Este equipo** con el icono y el nombre del servicio, cada una en la sección **Nubes** del panel de navegación del Explorador, un acceso en el Escritorio y en Abrir y Guardar | WinFsp, gratuito: el instalador lo ofrece |
+| Linux | con FUSE, en `~/YA! Box/<disco>` | cada una con su marcador en la barra lateral del gestor de archivos (GNOME Archivos y los demás GTK) y un lanzador con su icono en el Escritorio | el paquete `fuse3` (el .deb lo pide) |
+
+El Finder no deja a las apps crear secciones propias en su barra lateral: cada nube aparece por
+separado en **Ubicaciones**, donde también ponen las suyas CloudMounter, Dropbox o OneDrive. Sin
+macFUSE, cada disco se monta con su propio nombre y el Finder no puede dejar sus archivos
+(`.DS_Store`) en las nubes. Cómo lo hacen CloudMounter, ExpanDrive y las demás, y el siguiente paso
+(File Provider, como CloudMounter): [COMO-MONTAN-OTRAS-APPS.md](COMO-MONTAN-OTRAS-APPS.md).
+
+**Sincronizar** nunca copia ni compara los archivos que el Finder y Windows dejan en cada carpeta
+(`.DS_Store`, `._…`, `Thumbs.db`, `desktop.ini`): algunos servicios los rechazan (Dropbox) y uno
+solo detenía toda la sincronización en dos vías.
+
+**Los iconos de los discos** dicen de qué servicio es cada uno, como en CloudMounter: un disco con
+la forma de los de cada sistema (un disco externo en el Mac, la unidad de Windows 11, el disco de
+GNOME), con el cuerpo del color del servicio (o de aluminio bajo los logotipos de varios colores) y
+el logotipo del servicio grande en su cara (Google Drive, OneDrive, Dropbox, Box, pCloud, MEGA,
+Amazon S3, Backblaze, OpenStack, iCloud, Google Fotos, Azure; los demás, sus iniciales; WebDAV,
+SFTP, FTP y las carpetas, el icono de su tipo). Están en su versión clara u oscura según el tema del
+sistema; si el tema cambia, los iconos del Explorador y del Escritorio cambian con él (en el Mac, al
+volver a montar). Las tarjetas y listas de la app usan los mismos logotipos. `YABox --disk-icons
+<carpeta>` los dibuja todos para revisarlos.
+
+**Clic derecho sobre un disco** (en sus tarjetas y en la lista de discos): montar o expulsar,
+abrirlo en el Finder o el Explorador, explorarlo, indexarlo, buscar duplicados solo en él,
+renombrar sus archivos, copiar su ruta, volver a iniciar sesión, ver su información y quitarlo.
 
 En el Mac, **Discos ▸ Montar con** elige entre Automático (macFUSE si está; si no, el NFS del Mac),
 Como disco local (macFUSE) o Como servidor (NFS del Mac). Con la caché **Completa** (la de serie) el disco se comporta como uno local: cualquier
@@ -198,5 +227,5 @@ rclone es software libre con licencia MIT (`engine/rclone/COPYING`); los iconos 
 de [Lucide](https://lucide.dev) (licencia ISC, `assets/icons/LICENSE-lucide.txt`) más algunos propios
 dibujados con el mismo trazo; las cabeceras de FUSE de `engine/fuse-headers` son LGPL 2.1. YA! Box
 las muestra en **Ayuda ▸ Licencias de terceros…**. La licencia de YA! Box la elige su autor. Los
-nombres de los servicios son de sus dueños; YA! Box no usa sus logotipos (cada disco lleva un icono
-propio con el color del servicio).
+nombres y logotipos de los servicios son marcas de sus dueños: YA! Box los muestra solo para
+identificar con qué servicio está conectado cada disco (`src/brands.rs`).

@@ -23,6 +23,9 @@ type Handler struct {
 	opt     Options
 	billyFS *FS
 	Cache
+	// rootAlias is another path ("/<name>") that also mounts the root, so a client that names a
+	// volume after its path shows it by that name.
+	rootAlias string
 }
 
 // NewHandler creates a handler for the provided filesystem
@@ -72,7 +75,7 @@ func (h *Handler) Mount(ctx context.Context, conn net.Conn, req nfs.MountRequest
 	// and ignored, exactly as the AUTH_NULL one was.
 	auths = []nfs.AuthFlavor{nfs.AuthFlavorNull, nfs.AuthFlavorUnix}
 	cleaned := path.Clean("/" + string(req.Dirpath))
-	if cleaned == "/" {
+	if cleaned == "/" || (h.rootAlias != "" && cleaned == h.rootAlias) {
 		return nfs.MountStatusOk, h.billyFS, auths
 	}
 	node, err := h.vfs.Stat(cleaned)

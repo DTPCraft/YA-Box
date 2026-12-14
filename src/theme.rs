@@ -128,29 +128,15 @@ impl Pal {
 /// Linux), read in place as YA! Font and YA! Design do; a semibold cut for titles.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/HelveticaNeue.ttc",
-        "C:\\Windows\\Fonts\\segoeui.ttf",
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu[wdth,wght].ttf",
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-        "/usr/share/fonts/opentype/cantarell/Cantarell-VF.otf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ];
-    for c in candidates {
-        if let Ok(bytes) = std::fs::read(c) {
-            let blob: std::sync::Arc<dyn AsRef<[u8]> + Send + Sync> = std::sync::Arc::new(bytes);
-            fonts.font_data.insert("system".into(), std::sync::Arc::new(egui::FontData::from_blob(blob.clone(), 0)));
-            let mut semi = egui::FontData::from_blob(blob, 0);
-            semi.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 640.0)]);
-            fonts.font_data.insert("system-semibold".into(), std::sync::Arc::new(semi));
-            fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
-            let mut semi_list = vec!["system-semibold".to_string()];
-            semi_list.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
-            fonts.families.insert(FontFamily::Name("semibold".into()), semi_list);
-            break;
-        }
+    if let Some(bytes) = system_font() {
+        fonts.font_data.insert("system".into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+        let mut semi = egui::FontData::from_static(bytes);
+        semi.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 640.0)]);
+        fonts.font_data.insert("system-semibold".into(), std::sync::Arc::new(semi));
+        fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "system".into());
+        let mut semi_list = vec!["system-semibold".to_string()];
+        semi_list.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
+        fonts.families.insert(FontFamily::Name("semibold".into()), semi_list);
     }
     if !fonts.families.contains_key(&FontFamily::Name("semibold".into())) {
         let p = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
@@ -170,14 +156,41 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// The fallback fonts, read once (and kept, since the fonts are set again when the look changes).
+/// A font file mapped from the disk for the whole run: the system reads only the parts that are
+/// drawn (the Chinese, Japanese and Korean fonts are 20 to 55 MB each).
+pub fn map_font(path: &str) -> Option<&'static [u8]> {
+    let file = std::fs::File::open(path).ok()?;
+    // Safety: the system's font files are only read, and don't change while YA! Box runs.
+    let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    Some(&Box::leak(Box::new(map))[..])
+}
+
+/// The system's interface font, mapped once.
+fn system_font() -> Option<&'static [u8]> {
+    static FONT: std::sync::OnceLock<Option<&'static [u8]>> = std::sync::OnceLock::new();
+    *FONT.get_or_init(|| {
+        [
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu[wdth,wght].ttf",
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+            "/usr/share/fonts/opentype/cantarell/Cantarell-VF.otf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        ]
+        .iter()
+        .find_map(|p| map_font(p))
+    })
+}
+
+/// The fallback fonts, mapped once (and kept, since the fonts are set again when the look changes).
 fn fallback_fonts() -> &'static [(String, &'static [u8])] {
     static FONTS: std::sync::OnceLock<Vec<(String, &'static [u8])>> = std::sync::OnceLock::new();
     FONTS.get_or_init(|| {
         let candidates = [
             "/System/Library/Fonts/Hiragino Sans GB.ttc",
             "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
@@ -187,14 +200,47 @@ fn fallback_fonts() -> &'static [(String, &'static [u8])] {
             "C:\\Windows\\Fonts\\malgun.ttf",
             "/system/fonts/NotoSansCJK-Regular.ttc",
         ];
-        let mut out = vec![];
-        for (i, path) in candidates.iter().enumerate() {
-            if let Ok(bytes) = std::fs::read(path) {
-                out.push((format!("fallback-{i}"), &*Box::leak(bytes.into_boxed_slice())));
+        candidates.iter().enumerate().filter_map(|(i, path)| map_font(path).map(|bytes| (format!("fallback-{i}"), bytes))).collect()
+    })
+}
+
+/// The system's own appearance (not YA! Box's chosen look): 0 light, 1 dark, 2 not known yet.
+static SYSTEM_DARK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+/// The window tells it each frame; true when it changed (the disks' icons follow it).
+pub fn set_system_dark(dark: bool) -> bool {
+    SYSTEM_DARK.swap(dark as u8, std::sync::atomic::Ordering::Relaxed) != dark as u8
+}
+
+/// Whether the system shows its dark appearance: the disks' icons in Finder, Explorer and on the
+/// desktop are drawn to match. Without a window (mounting at login), asked to the system.
+pub fn system_is_dark() -> bool {
+    match SYSTEM_DARK.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => false,
+        1 => true,
+        _ => {
+            #[cfg(target_os = "macos")]
+            {
+                std::process::Command::new("defaults").args(["read", "-g", "AppleInterfaceStyle"]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim() == "Dark").unwrap_or(false)
+            }
+            #[cfg(windows)]
+            {
+                std::process::Command::new("reg")
+                    .args(["query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "/v", "SystemUsesLightTheme"])
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).contains("0x0"))
+                    .unwrap_or(false)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                std::process::Command::new("gsettings").args(["get", "org.gnome.desktop.interface", "color-scheme"]).output().map(|o| String::from_utf8_lossy(&o.stdout).contains("dark")).unwrap_or(false)
+            }
+            #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+            {
+                false
             }
         }
-        out
-    })
+    }
 }
 
 pub fn semibold(size: f32) -> FontId {
@@ -593,11 +639,20 @@ pub fn bar(ui: &mut Ui, pal: &Pal, width: f32, frac: f32, color: Color32) {
 /// A service's tile: its colour as a soft diagonal gradient in a rounded square, with the white
 /// line icon of its kind (no logos: the colour and the name tell which one it is).
 pub fn provider_tile(p: &egui::Painter, ctx: &egui::Context, rect: Rect, color: Color32, icon: &str) {
+    // A service with its logo (brands.rs): its own tile, drawn at the screen's density.
+    if icon.starts_with("brand:") {
+        let px = (rect.width() * ctx.pixels_per_point()).round().clamp(16.0, 256.0) as u32;
+        if let Some(tex) = crate::icons::tile_texture(ctx, [color.r(), color.g(), color.b()], icon, px, ctx.theme() == egui::Theme::Dark) {
+            p.image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+            return;
+        }
+    }
     let r = (rect.width() * 0.24).round().clamp(4.0, 40.0) as u8;
     p.rect_filled(rect, CornerRadius::same(r), mix(color, Color32::BLACK, 0.06));
     // A soft light from above: a lighter upper half, rounded at its top corners.
     let upper = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.center().y));
     p.rect_filled(upper, CornerRadius { nw: r, ne: r, sw: 0, se: 0 }, Color32::from_white_alpha(26));
+    // A kind of storage: its line icon on its colour.
     let isz = (rect.width() * 0.52).round();
     crate::icons::paint_with(p, ctx, icon, Rect::from_center_size(rect.center(), Vec2::splat(isz)), Color32::WHITE);
 }

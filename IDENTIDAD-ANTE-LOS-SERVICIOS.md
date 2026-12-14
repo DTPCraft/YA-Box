@@ -10,6 +10,27 @@ paso.
 > Google Drive, Google Fotos y Google Cloud Storage no se pueden conectar.** Los demás servicios
 > funcionan sin ella, pero su página de inicio de sesión no dirá «YA! Box».
 
+## Para que nadie tenga que poner claves (como CloudMounter o ExpanDrive)
+
+CloudMounter, ExpanDrive y las demás apps comerciales no piden claves a quien las usa porque llevan
+dentro **las suyas**: su empresa registró la app una vez en cada servicio (y, en Google, la hizo
+verificar). YA! Box funciona igual: quien publica YA! Box (tú) registra YA! Box **una sola vez** en
+cada servicio y pone las claves:
+
+- en los **secretos del repositorio de GitHub** (los instaladores que crea GitHub las llevan dentro), y
+- para las compilaciones en este ordenador, en `claves-servicios.env`, junto a `Cargo.toml` (copia
+  `claves-servicios.env.ejemplo`; ese archivo no se sube a GitHub).
+
+Con ellas dentro, el asistente ya no pide nada: se pulsa **Añadir nube**, se inicia sesión y la
+página del servicio dice «YA! Box». Sin ellas, YA! Box no se presenta con el nombre de otra app:
+pide la clave antes del primer inicio de sesión.
+
+**Google:** mientras la app esté «en pruebas» en Google Cloud solo pueden entrar las cuentas que
+añadas como usuarios de prueba (hasta 100) y Google avisa de que la app no está verificada. Para
+abrirla a cualquiera, en **Google Auth Platform ▸ Público ▸ Publicar la app** y pide la verificación:
+el permiso completo de Drive es «restringido» y Google pide una revisión de seguridad. Es el mismo
+paso que dieron CloudMounter y ExpanDrive.
+
 Los servicios que no abren el navegador (WebDAV, SFTP, FTP, Amazon S3 y compatibles, Backblaze B2,
 MEGA, OpenStack Swift…) no necesitan registro: piden tu usuario y contraseña o tus claves de acceso,
 y YA! Box se presenta con su nombre y su versión en cada petición («YA! Box/0.1.0»).
@@ -80,6 +101,22 @@ servicio debe tener registrada exactamente esta dirección (escríbela tal cual,
 
 Al añadir una nube de Google sin clave, el propio asistente de YA! Box te la pide con estos mismos
 campos.
+
+### Si Google muestra un error al iniciar sesión
+
+Google pone el título del error encima de «Detalles de la solicitud». Con una app recién registrada,
+los habituales son:
+
+| Error | Qué pasa | Arreglo |
+| --- | --- | --- |
+| **Error 403: access_denied** | La app está «en pruebas» y tu cuenta no está entre los usuarios de prueba | **Google Auth Platform ▸ Público ▸ Usuarios de prueba ▸ Add users**: añade tu correo de Google (o publica la app) |
+| **Error 400: redirect_uri_mismatch** | El ID de cliente es de tipo «Aplicación web»; esos no aceptan la dirección `http://127.0.0.1:53682/` | Crea otro ID de cliente de tipo **App de escritorio** y pégalo con **Revisar la clave** |
+| **Error 401: invalid_client** | El ID o el secreto no son los de la consola (una letra de más o de menos) | Cópialos otra vez de **Clientes** y pégalos con **Revisar la clave** |
+| **Error 400: admin_policy_enforced** | Es una cuenta de empresa o centro educativo y su administrador no deja usar apps propias | El administrador debe permitir la app «YA! Box» en la consola de Google Workspace |
+
+Mientras YA! Box espera el inicio de sesión de Google, muestra estos mismos arreglos con botones
+para **Usuarios de prueba**, **Clientes de OAuth** y **Revisar la clave** (vuelve al paso de la
+clave sin salir del asistente). Luego pulsa **Reintentar**.
 
 ## Microsoft (OneDrive y SharePoint)
 
@@ -154,6 +191,12 @@ está en modo privado, pulsa **Copiar enlace** y pégalo en otro navegador.
 3. Copia **Client ID** y **Client Secret**.
 
 ## En iPhone, iPad y Android
+
+**No hace falta crear IDs de cliente de tipo Android ni iOS** (los que piden la huella digital SHA-1
+del certificado o el identificador de paquete): esos son para apps que inician sesión con el kit de
+Google. YA! Box inicia sesión igual en todos los sistemas, con su motor y la dirección
+`http://127.0.0.1:53682/`, así que usa **el mismo ID de tipo «App de escritorio»** en el Mac,
+Windows, Linux, Android, iPhone e iPad.
 
 Las mismas claves sirven: la compilación de GitHub las lleva dentro y, en la app, están en
 **Ajustes ▸ Identidad**. En iPhone y iPad la página de inicio de sesión se abre dentro de YA! Box

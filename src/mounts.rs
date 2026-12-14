@@ -1,8 +1,9 @@
 //! Mounting a cloud as a disk of this computer, each system its own way:
 //!
 //! - Windows: a drive letter (`Y:`) through WinFsp, as a local disk (or a network drive).
-//! - macOS: with the Mac's own NFS client, nothing to install (the disk appears in Finder's
-//!   sidebar); with macFUSE (or FUSE-T) when installed and chosen, in /Volumes like any disk.
+//! - macOS: with macFUSE (or FUSE-T) when installed, each disk a local volume of its own (Finder
+//!   lists it under Ubicaciones by its name); without it, the Mac's own NFS client, nothing to
+//!   install (all the disks then show as one server, «localhost»). Both in `~/YA! Box/<disk>`.
 //! - Linux: FUSE (the fuse3 package), in `~/YA! Box/<disk>`.
 //!
 //! With the full cache, every program can open, edit and save the disk's files in place: they
@@ -156,14 +157,13 @@ pub fn safe_name(label: &str) -> String {
     }
 }
 
-/// Where a disk mounts when nobody chose: the next free letter on Windows; `/Volumes/<disk>`
-/// with macFUSE; `~/YA! Box/<disk>` otherwise.
-pub fn default_mount_point(d: &DriveCfg, mount_type: &str, caps: &Caps) -> String {
+/// Where a disk mounts when nobody chose: the next free letter on Windows; `~/YA! Box/<disk>`
+/// elsewhere. With macFUSE the disk is a volume of its own wherever its folder is (Finder lists it
+/// under Locations, on the desktop and in Open and Save by its name); the engine needs the folder
+/// to exist, and only the system may make folders in /Volumes.
+pub fn default_mount_point(d: &DriveCfg, _mount_type: &str, _caps: &Caps) -> String {
     if cfg!(windows) {
         return "*".into();
-    }
-    if cfg!(target_os = "macos") && (mount_type == "mount2" || (mount_type == "cmount" && caps.macfuse)) {
-        return format!("/Volumes/{}", safe_name(&d.label));
     }
     crate::paths::mount_root().join(safe_name(&d.label)).display().to_string()
 }
@@ -199,9 +199,9 @@ pub fn plan(d: &DriveCfg, caps: &Caps, method: MountMethod) -> Result<Plan, Stri
         "dir_cache_time": "2m",
         "read_only": d.read_only,
     });
-    if mount_type != "nfsmount" {
-        params["volname"] = json!(safe_name(&d.label));
-    }
+    // The disk's name (with the NFS of the Mac too: the engine then mounts it by that name, so
+    // Finder shows «Google Drive» and not «localhost»).
+    params["volname"] = json!(safe_name(&d.label));
     // macFUSE: a local disk (Finder lists it with the computer's disks, on the desktop and in every
     // Open and Save window) with the service's own icon.
     if cfg!(target_os = "macos") && caps.macfuse && (mount_type == "cmount" || mount_type == "mount2") {
@@ -219,8 +219,8 @@ pub fn plan(d: &DriveCfg, caps: &Caps, method: MountMethod) -> Result<Plan, Stri
 
 /// Makes the folder a disk mounts in (macOS and Linux), when it mounts in a folder: it must
 /// exist and be empty.
-pub fn prepare(mount_point: &str, mount_type: &str, caps: &Caps) -> Result<(), String> {
-    if cfg!(windows) || mount_point.starts_with("/Volumes/") && (mount_type == "mount2" || (mount_type == "cmount" && caps.macfuse)) {
+pub fn prepare(mount_point: &str, _mount_type: &str, _caps: &Caps) -> Result<(), String> {
+    if cfg!(windows) {
         return Ok(());
     }
     let p = PathBuf::from(mount_point);
@@ -230,6 +230,36 @@ pub fn prepare(mount_point: &str, mount_type: &str, caps: &Caps) -> Result<(), S
         return Err(crate::i18n::tf("La carpeta {} no está vacía: elige otra en Montaje.", "The folder {} isn't empty: choose another in Mount.", &[&p.display()]));
     }
     Ok(())
+}
+
+/// Whether a file is one a desktop keeps for itself in each folder (Finder's .DS_Store and ._
+/// files, Windows' Thumbs.db and desktop.ini): they never go to the clouds.
+pub fn is_desktop_junk(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n == ".ds_store" || n.starts_with("._") || n == "thumbs.db" || n == "desktop.ini"
+}
+
+/// Removes such files from a disk's cache of opened files (YA! Box's own cache), with their
+/// records: left there, the engine would keep trying to upload them.
+pub fn purge_cache_junk(remote: &str) {
+    let base = crate::paths::cache_dir().join("engine");
+    for sub in ["vfs", "vfsMeta"] {
+        let root = base.join(sub).join(remote);
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => stack.push(p),
+                    Ok(t) if t.is_file() && is_desktop_junk(&e.file_name().to_string_lossy()) => {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
 }
 
 /// After ejecting, the empty folder it used is removed (only if it is ours and empty).

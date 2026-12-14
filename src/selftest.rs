@@ -26,11 +26,11 @@ impl Steps {
     fn check(&mut self, name: &str, r: Result<String, String>) -> bool {
         match r {
             Ok(s) => {
-                println!("ok    {name}: {s}");
+                say!("ok    {name}: {s}");
                 true
             }
             Err(e) => {
-                println!("FALLA {name}: {e}");
+                say!("FALLA {name}: {e}");
                 self.failed += 1;
                 false
             }
@@ -81,7 +81,7 @@ pub fn make_demo(base: &Path) -> i32 {
     if let Ok(text) = serde_json::to_string_pretty(&s) {
         write(&home.join("settings.json"), &text);
     }
-    println!("Ejemplo listo: YABOX_HOME={}", home.display());
+    say!("Ejemplo listo: YABOX_HOME={}", home.display());
     0
 }
 
@@ -97,7 +97,7 @@ pub fn oauth(base: &Path) -> i32 {
     let (rc, started) = match crate::engine::connect_or_start() {
         Ok(r) => r,
         Err(e) => {
-            println!("FALLA motor: {e}");
+            say!("FALLA motor: {e}");
             return 1;
         }
     };
@@ -133,10 +133,10 @@ pub fn oauth(base: &Path) -> i32 {
         crate::engine::stop(&rc);
     }
     if s.failed == 0 {
-        println!("Todo bien.");
+        say!("Todo bien.");
         0
     } else {
-        println!("{} pasos fallaron.", s.failed);
+        say!("{} pasos fallaron.", s.failed);
         1
     }
 }
@@ -163,7 +163,7 @@ pub fn run(base: &Path) -> i32 {
     let (rc, started) = match crate::engine::connect_or_start() {
         Ok(r) => r,
         Err(e) => {
-            println!("FALLA motor: {e}");
+            say!("FALLA motor: {e}");
             return 1;
         }
     };
@@ -223,12 +223,18 @@ pub fn run(base: &Path) -> i32 {
             Err(format!("solo en A {only_a}, solo en B {only_b}: {r:?}"))
         }
     }));
+    // What the Finder leaves in each folder stays where it is (Dropbox refuses it, and a refused
+    // file used to stop the whole two-way sync).
+    write(&a.join(".DS_Store"), "Finder");
+    write(&a.join("._informe.md"), "AppleDouble");
     let first = crate::syncpairs::run(&rc, &pair, false, &stop, &mut |_| {});
     let ok_first = s.check("sincronizar dos vías (primera vez)", first);
     if ok_first {
         pair.ready = true;
         let both = a.join("solo-en-b.txt").exists() && b.join("informe.md").exists() && b.join("copias/notas.txt").exists();
         s.check("las dos carpetas iguales", if both { Ok("A y B tienen todo".into()) } else { Err("faltan archivos".into()) });
+        let junk = b.join(".DS_Store").exists() || b.join("._informe.md").exists();
+        s.check("archivos ocultos del sistema fuera", if junk { Err(".DS_Store o ._ llegaron a B".into()) } else { Ok(".DS_Store y ._ no se copian".into()) });
         // A change on each side.
         std::thread::sleep(std::time::Duration::from_millis(1100));
         write(&b.join("nuevo-en-b.txt"), "creado en B después");
@@ -246,7 +252,9 @@ pub fn run(base: &Path) -> i32 {
     let types: Vec<String> = rc.call("mount/types", json!({})).ok().and_then(|v| v.get("mountTypes").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())).unwrap_or_default();
     let caps = crate::mounts::caps(types);
     let d = crate::model::DriveCfg { remote: "prueba".into(), label: "Prueba YA".into(), backend: "alias".into(), ..Default::default() };
-    match crate::mounts::plan(&d, &caps, crate::model::MountMethod::Auto) {
+    // YABOX_TEST_MOUNT=nfs tries the Mac's own NFS (the way that needs nothing installed).
+    let method = if std::env::var("YABOX_TEST_MOUNT").as_deref() == Ok("nfs") { crate::model::MountMethod::Nfs } else { crate::model::MountMethod::Auto };
+    match crate::mounts::plan(&d, &caps, method) {
         Err(e) => {
             s.check("montar", Err(e));
         }
@@ -254,10 +262,21 @@ pub fn run(base: &Path) -> i32 {
             let mounted = crate::mounts::prepare(&p.mount_point, &p.mount_type, &caps).and_then(|_| rc.call_timeout("mount/mount", &p.params, std::time::Duration::from_secs(60)));
             if s.check("montar", mounted.map(|v| format!("{} con {}", v.get("mountPoint").and_then(|m| m.as_str()).unwrap_or(""), p.mount_type))) {
                 let mp = Path::new(&p.mount_point);
+                // How the system lists it (the volume's name comes from what is mounted).
+                if let Ok(out) = std::process::Command::new("mount").output() {
+                    let line = String::from_utf8_lossy(&out.stdout).lines().find(|l| l.contains(&p.mount_point)).map(str::to_string).unwrap_or_default();
+                    s.check("el sistema lo ve como", if line.is_empty() { Err("no aparece en mount".into()) } else { Ok(line) });
+                }
                 let read = std::fs::read_to_string(mp.join("notas.txt")).map_err(|e| e.to_string());
                 s.check("leer por el disco", read.map(|t| t.chars().take(24).collect()));
                 let wrote = std::fs::write(mp.join("escrito-por-el-disco.txt"), "hola desde el disco montado").map_err(|e| e.to_string());
                 s.check("escribir por el disco", wrote.map(|_| "escrito".into()));
+                // The Finder's own files never reach the cloud (some refuse them).
+                let junk = std::fs::write(mp.join(".DS_Store"), "Finder");
+                s.check("sin archivos del Finder en la nube", match junk {
+                    Err(_) => Ok(".DS_Store rechazado".into()),
+                    Ok(_) => Err(".DS_Store se pudo escribir".into()),
+                });
                 std::thread::sleep(std::time::Duration::from_secs(7));
                 s.check("subido a la carpeta", if a.join("escrito-por-el-disco.txt").exists() { Ok("el archivo llegó".into()) } else { Err("no llegó".into()) });
                 let un = rc.call_timeout("mount/unmount", &json!({ "mountPoint": p.mount_point }), std::time::Duration::from_secs(60));
@@ -270,10 +289,10 @@ pub fn run(base: &Path) -> i32 {
         crate::engine::stop(&rc);
     }
     if s.failed == 0 {
-        println!("Todo bien.");
+        say!("Todo bien.");
         0
     } else {
-        println!("{} pasos fallaron.", s.failed);
+        say!("{} pasos fallaron.", s.failed);
         1
     }
 }

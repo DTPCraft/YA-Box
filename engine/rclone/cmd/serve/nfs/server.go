@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path"
 
 	nfs "github.com/willscott/go-nfs"
 
@@ -46,6 +47,14 @@ func NewServer(ctx context.Context, vfs *vfs.VFS, opt *Options) (s *Server, err 
 		return nil, fmt.Errorf("failed to open listening socket: %w", err)
 	}
 	return s, nil
+}
+
+// SetRootAlias lets the root also be mounted as "/<name>": macOS names an NFS volume after the
+// path it mounts, so the disk shows by its own name instead of the server's.
+func (s *Server) SetRootAlias(name string) {
+	if h, ok := s.handler.(*Handler); ok && name != "" {
+		h.rootAlias = path.Clean("/" + name)
+	}
 }
 
 // Addr returns the listening address of the server

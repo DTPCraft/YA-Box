@@ -78,6 +78,10 @@ Name: "{autodesktop}\YA! Box"; Filename: "{app}\YABox.exe"; Tasks: desktopicon
 [Registry]
 ; The «mount at login» entry YA! Box may have added goes when it is uninstalled.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "YA! Box"; Flags: uninsdeletevalue dontcreatekey
+; And the «Nubes» section YA! Box pins to Explorer's navigation pane (src/desktop.rs).
+Root: HKCU; Subkey: "Software\Classes\CLSID\{{6C2D3F58-1B7A-4E2C-9D35-5A0B8E7C4F21}"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\{{6C2D3F58-1B7A-4E2C-9D35-5A0B8E7C4F21}"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"; ValueType: none; ValueName: "{{6C2D3F58-1B7A-4E2C-9D35-5A0B8E7C4F21}"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 Filename: "msiexec.exe"; Parameters: "/i ""{tmp}\winfsp.msi"" /qb"; StatusMsg: "{cm:WinFspInstalling}"; Tasks: winfsp; Check: WinFspDownloaded; Flags: shellexec waituntilterminated

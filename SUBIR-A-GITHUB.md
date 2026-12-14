@@ -49,7 +49,8 @@ procesador del equipo.
 
 Cada trabajo también **prueba su instalador**: lo instala y comprueba que YA! Box y su motor arrancan
 (el de iPhone y iPad comprueba el paquete: procesador, motor dentro, versión, iconos y firma; el de
-Android, que lleve la app y el motor para los dos procesadores).
+Android, que lleve la app y el motor para los dos procesadores). Las pruebas del código (`cargo
+test`) van dentro del trabajo de Linux, sin una tarea aparte.
 
 **Secretos del repositorio** (**Settings ▸ Secrets and variables ▸ Actions ▸ New repository
 secret**), todos opcionales:

@@ -12,11 +12,27 @@
 //! - `--write-icons <folder>`: writes the app's icon at every size the installers need.
 //! - `--version`.
 
+/// A line for the terminal that never stops YA! Box when nobody reads it: Windows closes the
+/// output of a windowed program that isn't waited for, and `println!` would stop with an error.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
 
+/// The same for error messages.
+macro_rules! warn {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
 
 mod app;
 mod autostart;
 mod brand;
+mod brands;
 mod dupes;
 mod engine;
 mod fmtx;
@@ -56,7 +72,7 @@ fn mount_all() -> i32 {
     let (rc, _) = match engine::connect_or_start() {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("{e}");
+            warn!("{e}");
             return 1;
         }
     };
@@ -74,9 +90,9 @@ fn mount_all() -> i32 {
             rc.call_timeout("mount/mount", &p.params, std::time::Duration::from_secs(90))
         });
         match r {
-            Ok(_) => println!("{}: montado", d.label),
+            Ok(_) => say!("{}: montado", d.label),
             Err(e) => {
-                eprintln!("{}: {e}", d.label);
+                warn!("{}: {e}", d.label);
                 failed += 1;
             }
         }
@@ -92,18 +108,18 @@ fn mount_all() -> i32 {
 fn selftest() -> i32 {
     match engine::connect_or_start() {
         Ok((rc, started)) => {
-            println!("motor: {}", engine::version(&rc));
+            say!("motor: {}", engine::version(&rc));
             let types = rc.call("mount/types", serde_json::json!({})).unwrap_or_default();
-            println!("montaje: {types}");
+            say!("montaje: {types}");
             let remotes = rc.call("config/listremotes", serde_json::json!({})).unwrap_or_default();
-            println!("conexiones: {remotes}");
+            say!("conexiones: {remotes}");
             if started {
                 engine::stop(&rc);
             }
             0
         }
         Err(e) => {
-            eprintln!("motor: {e}");
+            warn!("motor: {e}");
             1
         }
     }
@@ -112,7 +128,7 @@ fn selftest() -> i32 {
 pub fn run() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version") {
-        println!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
+        say!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--write-icons") {
@@ -120,10 +136,34 @@ pub fn run() -> eframe::Result<()> {
         match icons::write_app_icons(&dir) {
             Ok(()) => std::process::exit(0),
             Err(e) => {
-                eprintln!("no se pudieron escribir los iconos: {e}");
+                warn!("no se pudieron escribir los iconos: {e}");
                 std::process::exit(1);
             }
         }
+    }
+    // --disk-icons <folder>: every service's disk icon in the three systems' looks, light and
+    // dark (to check the drawings).
+    if let Some(i) = args.iter().position(|a| a == "--disk-icons") {
+        let dir = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut failed = 0;
+        for p in providers::ALL {
+            for style in [icons::DiskStyle::Mac, icons::DiskStyle::Windows, icons::DiskStyle::Linux] {
+                for dark in [false, true] {
+                    let svg = icons::disk_svg(p.color, p.symbol(), style, dark);
+                    let name = format!("{}-{}-{}.png", p.id, style.code(), if dark { "dark" } else { "light" });
+                    let _ = std::fs::write(dir.join(name.replace(".png", ".svg")), &svg);
+                    if icons::svg_png(&svg, 256).and_then(|png| std::fs::write(dir.join(&name), png).map_err(|e| e.to_string())).is_err() {
+                        failed += 1;
+                    }
+                }
+            }
+        }
+        let sample: Vec<([u8; 3], &str)> = ["gdrive", "onedrive", "dropbox", "box", "pcloud", "mega", "s3", "webdav", "local"].iter().filter_map(|id| providers::by_id(id)).map(|p| (p.color, p.symbol())).collect();
+        if icons::disk_sheet(&sample, 128).and_then(|png| std::fs::write(dir.join("sheet.png"), png).map_err(|e| e.to_string())).is_err() {
+            failed += 1;
+        }
+        std::process::exit(if failed == 0 { 0 } else { 1 });
     }
     if args.iter().any(|a| a == "--mount-all") {
         std::process::exit(mount_all());
@@ -165,7 +205,7 @@ pub fn run() -> eframe::Result<()> {
         // A window nobody can see may never draw: this always ends the run.
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(150));
-            eprintln!("screenshot: la ventana no se dibujó en 150 s");
+            warn!("screenshot: la ventana no se dibujó en 150 s");
             std::process::exit(2);
         });
         viewport = viewport.with_active(false);

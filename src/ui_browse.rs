@@ -320,7 +320,7 @@ impl App {
                     let dst_remote = crate::rename::join(folder.trim_matches('/'), name);
                     let r = if *is_dir {
                         let method = if mv { "sync/move" } else { "sync/copy" };
-                        rc.call_job(method, json!({ "srcFs": sub_fs(&src_fs, path), "dstFs": sub_fs(&dst_fs, &dst_remote), "createEmptySrcDirs": true }), &cancel, |_| {})
+                        rc.call_job(method, json!({ "srcFs": sub_fs(&src_fs, path), "dstFs": sub_fs(&dst_fs, &dst_remote), "createEmptySrcDirs": true, "_filter": crate::syncpairs::junk_filter() }), &cancel, |_| {})
                     } else {
                         let method = if mv { "operations/movefile" } else { "operations/copyfile" };
                         rc.call_job(method, json!({ "srcFs": src_fs, "srcRemote": path, "dstFs": dst_fs, "dstRemote": dst_remote }), &cancel, |_| {})
@@ -344,7 +344,7 @@ impl App {
         self.work(move |rc, tx| {
             let cancel = AtomicBool::new(false);
             let r = if is_dir {
-                rc.call_job("sync/move", json!({ "srcFs": sub_fs(&fs, &from), "dstFs": sub_fs(&fs, &to), "deleteEmptySrcDirs": true, "createEmptySrcDirs": true }), &cancel, |_| {}).and_then(|_| rc.call("operations/rmdirs", json!({ "fs": fs, "remote": from })).or(Ok(json!({}))))
+                rc.call_job("sync/move", json!({ "srcFs": sub_fs(&fs, &from), "dstFs": sub_fs(&fs, &to), "deleteEmptySrcDirs": true, "createEmptySrcDirs": true, "_filter": crate::syncpairs::junk_filter() }), &cancel, |_| {}).and_then(|_| rc.call("operations/rmdirs", json!({ "fs": fs, "remote": from })).or(Ok(json!({}))))
             } else {
                 rc.call_job("operations/movefile", json!({ "srcFs": fs, "srcRemote": from, "dstFs": fs, "dstRemote": to }), &cancel, |_| {})
             };
