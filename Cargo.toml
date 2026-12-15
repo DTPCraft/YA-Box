@@ -81,11 +81,15 @@ muda = { version = "0.21", default-features = false }
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
+# While developing: fast, and light on the disk (only line numbers for YA! Box's own code, no
+# debug data for the libraries: the build folder takes a fraction of the space).
 [profile.dev]
 opt-level = 2
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
 
 # Binaries to hand out: fully optimised, smaller, without debug symbols.
 [profile.release]

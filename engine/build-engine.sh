@@ -31,10 +31,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 if [ -x "$root/.tools/go/bin/go" ]; then
   PATH="$root/.tools/go/bin:$PATH"
-  GOPATH="$root/.tools/gopath"
-  GOCACHE="$root/.tools/gocache"
-  export PATH GOPATH GOCACHE
+  export PATH
 fi
+# Go's downloads and its build cache stay in Go's own places on the computer (~/go and the user's
+# cache folder, which the system may empty), not in the project: they took gigabytes there.
 GOTOOLCHAIN=local
 GOFLAGS=-modcacherw
 export GOTOOLCHAIN GOFLAGS
