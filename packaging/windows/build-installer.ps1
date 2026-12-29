@@ -1,6 +1,7 @@
 ﻿# YA! Box for Windows: builds it and its engine (rclone, from engine\rclone) for x64 and for ARM64
 # and makes one installer that installs the right ones on each PC (and offers WinFsp, which
-# mounting needs): target\dist\YA-Box-<version>-Windows-Setup.exe.
+# mounting needs): target\dist\YA-Box-<version>-<build>-Windows-Setup.exe, such as
+# YA-Box-1.0-A20261229-1-Windows-Setup.exe.
 #
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1           builds first
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\build-installer.ps1 -NoBuild  uses what is already built
@@ -15,6 +16,15 @@ $ErrorActionPreference = 'Stop'
 $App = (Resolve-Path "$PSScriptRoot\..\..").Path
 Set-Location $App
 $Version = ([regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"')).Groups[1].Value
+# The version as people read it (1.0) and the build (build.txt, as packaging/version.sh reads it):
+# the installer is YA-Box-1.0-A20261229-1-Windows-Setup.exe and says «YA! Box 1.0 (Build …)».
+$Short = if ($Version -match '^(\d+\.\d+)\.0$') { $Matches[1] } else { $Version }
+$Build = if (Test-Path build.txt) { (Get-Content build.txt -Raw).Trim() } else { '' }
+if ($Build -notmatch '^[ABRF]\d{8}-\d+$') {
+    $Stage = ([regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^stage = "([ABRF])"')).Groups[1].Value
+    if (-not $Stage) { $Stage = 'A' }
+    $Build = "$Stage$((Get-Date).ToUniversalTime().ToString('yyyyMMdd'))-1"
+}
 $Targets = 'x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc'
 $Engines = @{ 'x86_64-pc-windows-msvc' = 'engine\bin\windows-amd64\yabox-engine.exe'; 'aarch64-pc-windows-msvc' = 'engine\bin\windows-arm64\yabox-engine.exe' }
 
@@ -185,7 +195,7 @@ if (-not $Iscc) {
 }
 
 New-Item -ItemType Directory -Force (Join-Path $App 'target\dist') | Out-Null
-& $Iscc "/DAppVersion=$Version" "/DWinFspUrl=$WinFspUrl" (Join-Path $App 'packaging\windows\yabox.iss')
+& $Iscc "/DAppVersion=$Version" "/DAppShort=$Short" "/DAppBuild=$Build" "/DWinFspUrl=$WinFspUrl" (Join-Path $App 'packaging\windows\yabox.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup no pudo crear el instalador.' }
-$Setup = Join-Path $App "target\dist\YA-Box-$Version-Windows-Setup.exe"
+$Setup = Join-Path $App "target\dist\YA-Box-$Short-$Build-Windows-Setup.exe"
 Write-Host "Listo: $Setup ($([math]::Round((Get-Item $Setup).Length / 1MB, 1)) MB)"

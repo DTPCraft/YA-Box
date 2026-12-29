@@ -41,11 +41,17 @@ procesador del equipo.
 
 | Trabajo | Instalador | Para |
 | --- | --- | --- |
-| macOS (Apple Silicon e Intel) · .dmg | `YA-Box-<versión>-macOS.dmg` | los Mac con macOS 13 o posterior |
-| Windows (x64 y ARM64) · instalador | `YA-Box-<versión>-Windows-Setup.exe` | PC con Windows 10 u 11 de 64 bits, Intel, AMD o ARM |
-| Linux (x64 y ARM64) · .deb | `yabox_<versión>_all.deb` | Debian, Ubuntu y derivados, en PC o en ARM |
-| Android (ARM64 y x64) · .apk | `YABox-<versión>-Android.apk` | teléfonos y tabletas con Android 8 o posterior |
-| iPhone y iPad · .ipa | `YABox-<versión>-iOS.ipa` | iPhone y iPad con iOS/iPadOS 15 o posterior (firma ad hoc: se instala con AltStore, Sideloadly o Xcode) |
+| macOS (Apple Silicon e Intel) · .dmg | `YA-Box-<versión>-<build>-macOS.dmg` | los Mac con macOS 13 o posterior |
+| Windows (x64 y ARM64) · instalador | `YA-Box-<versión>-<build>-Windows-Setup.exe` | PC con Windows 10 u 11 de 64 bits, Intel, AMD o ARM |
+| Linux (x64 y ARM64) · .deb | `YA-Box-<versión>-<build>-Linux.deb` | Debian, Ubuntu y derivados, en PC o en ARM |
+| Android (ARM64 y x64) · .apk | `YA-Box-<versión>-<build>-Android.apk` | teléfonos y tabletas con Android 8 o posterior |
+| iPhone y iPad · .ipa | `YA-Box-<versión>-<build>-iOS.ipa` | iPhone y iPad con iOS/iPadOS 15 o posterior (firma ad hoc: se instala con AltStore, Sideloadly o Xcode) |
+
+Por ejemplo `YA-Box-1.0-A20261229-1-macOS.dmg`. La **build** es la de `build.txt`: la letra de la
+etapa (**A** Alfa, **B** Beta, **R** Release candidate, **F** versión final), la fecha en que se
+compiló (año, mes y día) y, tras el guion, cuál del día es. Es la misma de la app instalada en tu
+Mac al terminar cada ronda, así que el «Acerca de» de los instaladores de GitHub dice lo mismo:
+**Versión 1.0 (Build A20261229-1)**.
 
 Cada trabajo también **prueba su instalador**: lo instala y comprueba que YA! Box y su motor arrancan
 (el de iPhone y iPad comprueba el paquete: procesador, motor dentro, versión, iconos y firma; el de
@@ -80,15 +86,16 @@ en Mac cuentan diez veces. En un repositorio **público** las compilaciones son 
 Los **Artifacts** solo se descargan con tu cuenta y caducan. Para dejar los instaladores en la página
 del repositorio (**Releases**), con su número de versión:
 
-1. Cambia la versión en `Cargo.toml` (la línea `version = "0.1.0"`, por ejemplo a `0.2.0`) y
-   publícalo: **Commit to main ▸ Push origin**.
+1. La versión está en `Cargo.toml` (la línea `version = "1.0.0"`; YA! Box la muestra como `1.0`) y
+   la etapa, en su línea `stage = "A"` (A Alfa, B Beta, R Release candidate, F final). Para
+   cambiarlas, pídemelo; luego publícalo: **Commit to main ▸ Push origin**.
 2. En GitHub Desktop, abre la pestaña **History** (historial), haz clic derecho en ese cambio y elige
-   **Create Tag…**. Escribe la versión con una `v` delante, por ejemplo `v0.2.0`, y pulsa
+   **Create Tag…**. Escribe la versión con una `v` delante, por ejemplo `v1.0.0`, y pulsa
    **Create Tag**.
 3. Pulsa **Push origin**: envía la etiqueta.
 
-GitHub compila todo y, si todo sale bien, crea la versión **YA! Box 0.2.0** en **Releases** con los
-instaladores y `SHA256SUMS.txt`.
+GitHub compila todo y, si todo sale bien, crea la versión **YA! Box 1.0 (Build A20261229-1)** en
+**Releases** con los instaladores y `SHA256SUMS.txt`.
 
 ## Actualizar rclone
 

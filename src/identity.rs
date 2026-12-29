@@ -92,7 +92,7 @@ pub fn reveal_icon() {
     let dir = crate::paths::cache_dir().join("YA! Box icono");
     let _ = std::fs::create_dir_all(&dir);
     for px in [120u32, 256, 512] {
-        if let Ok(png) = crate::icons::svg_png(crate::icons::APP_ICON_SVG, px) {
+        if let Ok(png) = crate::icons::svg_png(crate::icons::app_svg(false), px) {
             let _ = std::fs::write(dir.join(format!("YA-Box-{px}.png")), png);
         }
     }

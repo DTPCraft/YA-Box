@@ -33,7 +33,7 @@ paso que dieron CloudMounter y ExpanDrive.
 
 Los servicios que no abren el navegador (WebDAV, SFTP, FTP, Amazon S3 y compatibles, Backblaze B2,
 MEGA, OpenStack Swift…) no necesitan registro: piden tu usuario y contraseña o tus claves de acceso,
-y YA! Box se presenta con su nombre y su versión en cada petición («YA! Box/0.1.0»).
+y YA! Box se presenta con su nombre y su versión en cada petición («YA! Box/1.0.0»).
 
 ## Dónde se ponen las claves
 

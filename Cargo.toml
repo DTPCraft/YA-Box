@@ -1,11 +1,20 @@
 [package]
 name = "yabox"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "YA! Box: monta Box, Google Drive, OneDrive y más nubes como discos locales, busca duplicados, renombra en masa e indexa su contenido"
 default-run = "YABox"
 rust-version = "1.85"
 build = "build.rs"
+
+# The stage of this version (asked for on 2026-12-29; versions start at 1.0 in Alfa): A Alfa,
+# B Beta, R Release Candidate, F the final version. It begins the build, which the About window
+# shows after the version, «Versión 1.0 (Build A20261229-1)»: the stage, the date it was built
+# (year, month, day) and, after the dash, which build of that day. build.txt keeps the last one and
+# packaging/next-build.sh makes the next; GitHub builds with build.txt as it is, so its installers
+# say the same as the app installed on this computer.
+[package.metadata.yabox]
+stage = "A"
 
 # The installers (one per system, each with both processors inside) are made by the scripts in
 # packaging/ and by .github/workflows/build.yml; README.md, «Instaladores». The engine (rclone,
@@ -77,15 +86,23 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 winit = { version = "0.30", default-features = false }
 # The Mac's own menu bar (NSMenu), as the Human Interface Guidelines ask (YA! Design's too).
 muda = { version = "0.21", default-features = false }
+# The Dock's icon while YA! Box runs, light or dark as the system is (the same libraries eframe uses).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSGraphics", "NSImage", "NSImageRep", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSString"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
 # While developing: fast, and light on the disk (only line numbers for YA! Box's own code, no
-# debug data for the libraries: the build folder takes a fraction of the space).
+# debug data for the libraries: the build folder takes a fraction of the space). It is also the
+# app installed on this computer at the end of each round (packaging/macos/install-app.sh), so it
+# works as the installers' does: without the checks only meant for developers (2026-12-29).
 [profile.dev]
 opt-level = 2
 debug = "line-tables-only"
+debug-assertions = false
+overflow-checks = false
 
 [profile.dev.package."*"]
 opt-level = 3

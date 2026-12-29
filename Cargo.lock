@@ -4567,7 +4567,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "yabox"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "eframe",
  "image",
@@ -4576,6 +4576,7 @@ dependencies = [
  "muda",
  "ndk-context",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "regex",
  "resvg",
@@ -4590,7 +4591,7 @@ dependencies = [
 
 [[package]]
 name = "yabox-mobile"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "winit",
  "yabox",

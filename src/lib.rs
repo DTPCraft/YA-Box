@@ -125,10 +125,21 @@ fn selftest() -> i32 {
     }
 }
 
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// YABOX_TRACE_START=1: how long each step of the start takes, in the terminal.
+pub(crate) fn trace(step: &str) {
+    let t = START.get_or_init(std::time::Instant::now).elapsed();
+    if std::env::var_os("YABOX_TRACE_START").is_some() {
+        warn!("arranque: {:>6} ms  {step}", t.as_millis());
+    }
+}
+
 pub fn run() -> eframe::Result<()> {
+    trace("programa");
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version") {
-        say!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
+        say!("{} {}", brand::NAME, brand::version_label());
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--write-icons") {

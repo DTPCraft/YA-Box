@@ -139,11 +139,26 @@ dos procesadores de ese sistema y, al instalarse, usa los del equipo.
 
 | Sistema | Instalador | Lleva |
 | --- | --- | --- |
-| macOS 13 o posterior | `YA-Box-<versión>-macOS.dmg` | Apple Silicon e Intel en una sola app |
-| Windows 10 y 11 (64 bits) | `YA-Box-<versión>-Windows-Setup.exe` | x64 y ARM64; ofrece instalar WinFsp |
-| Linux (Debian, Ubuntu y derivados) | `yabox_<versión>_all.deb` | amd64 y arm64 |
-| Android 8 o posterior | `YABox-<versión>-Android.apk` | ARM64 y x64, con el motor dentro |
-| iPhone y iPad con iOS/iPadOS 15 o posterior | `YABox-<versión>-iOS.ipa` | ARM64, con el motor dentro de la app; firma ad hoc (se instala con AltStore, Sideloadly o Xcode; la App Store pide la cuenta de desarrollador de Apple) |
+| macOS 13 o posterior | `YA-Box-<versión>-<build>-macOS.dmg` | Apple Silicon e Intel en una sola app |
+| Windows 10 y 11 (64 bits) | `YA-Box-<versión>-<build>-Windows-Setup.exe` | x64 y ARM64; ofrece instalar WinFsp |
+| Linux (Debian, Ubuntu y derivados) | `YA-Box-<versión>-<build>-Linux.deb` | amd64 y arm64 |
+| Android 8 o posterior | `YA-Box-<versión>-<build>-Android.apk` | ARM64 y x64, con el motor dentro |
+| iPhone y iPad con iOS/iPadOS 15 o posterior | `YA-Box-<versión>-<build>-iOS.ipa` | ARM64, con el motor dentro de la app; firma ad hoc (se instala con AltStore, Sideloadly o Xcode; la App Store pide la cuenta de desarrollador de Apple) |
+
+### Versión y build
+
+YA! Box empieza en la **versión 1.0, en Alfa**. El «Acerca de» muestra la versión y, entre
+paréntesis, la build: **Versión 1.0 (Build A20261229-1)**. La build es la letra de la etapa
+(**A** Alfa, **B** Beta, **R** Release candidate, **F** versión final), la fecha de la compilación
+(año 2026, mes 12, día 29) y, tras el guion, cuál de ese día es (1, 2, 3…).
+
+- La versión es la de `Cargo.toml` (`version = "1.0.0"`) y la etapa, su línea `stage = "A"`.
+- `build.txt` guarda la build; `packaging/next-build.sh` cuenta la siguiente (la fecha de hoy y uno
+  más si ya hubo otra hoy). `build.rs` la mete en el programa; `YABox --version` la dice.
+- GitHub compila con `build.txt` tal cual: sus instaladores llevan la misma build que la app
+  instalada en el Mac, también en sus nombres (`YA-Box-1.0-A20261229-1-macOS.dmg`).
+- Al terminar cada ronda, `packaging/macos/install-app.sh` cuenta la build siguiente, compila YA! Box
+  para este Mac y la instala en **Aplicaciones**, archivo por archivo sobre la que había.
 
 GitHub los crea en cada envío (ver [SUBIR-A-GITHUB.md](SUBIR-A-GITHUB.md)). Para crearlos en un
 ordenador, con el código descargado, en la carpeta del proyecto (el resultado queda en
@@ -217,7 +232,8 @@ para actualizarlo.
 | `src/providers.rs` | el catálogo de servicios |
 | `src/theme.rs`, `src/icons.rs` | el aspecto de la familia YA! y los iconos |
 | `engine/` | el motor: el código de rclone, las cabeceras de FUSE y el script que lo compila |
-| `assets/` | el icono de la app (`yabox-icon.svg`, y `icons-app` para los instaladores), los iconos de la interfaz y las traducciones |
+| `assets/` | el dibujo del icono y el logotipo de la persona (`yabox-drawing.svg`, `yabox-logo.svg`), el icono compuesto (`yabox-icon.svg`), los iconos de la interfaz y las traducciones |
+| `assets/icons-app/` | el icono en todos los tamaños de cada sistema, hechos con `YABox --write-icons`: Linux de 16 a 1024 px y SVG; Windows `.ico` con los 15 tamaños del Explorador (16 a 256, de 100 a 400 %); Mac `.icns` (16 a 512 puntos, 1× y 2×) y `YABox.icon`, el icono por capas del que macOS e iOS 26 sacan sus versiones oscura, tintada y transparente; y la versión oscura (`yabox-dark-*`) que usa la ventana con la apariencia oscura. Android lleva en `mobile/res` el icono adaptable con su capa monocroma (iconos temáticos claros y oscuros) |
 | `mobile/` | el paquete de Android (con su icono en `mobile/res`) |
 | `packaging/`, `.github/workflows/build.yml` | los instaladores (macOS, Windows, Linux, Android, iOS) y la compilación automática en GitHub |
 

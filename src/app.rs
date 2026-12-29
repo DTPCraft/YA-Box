@@ -277,6 +277,7 @@ pub fn system_dark(ctx: &egui::Context) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, screenshot: Option<PathBuf>) -> App {
+        crate::trace("ventana creada");
         let mut settings = Settings::load();
         // The login item as the system has it (it may have been removed by hand).
         if crate::mounts::CAN_MOUNT {
@@ -403,6 +404,7 @@ impl App {
     fn handle(&mut self, m: Msg) {
         match m {
             Msg::Engine(Ok((rc, started))) => {
+                crate::trace(if started { "motor arrancado" } else { "motor encontrado ya en marcha" });
                 // Started by this window (not found running): a test picture stops it again.
                 self.engine_started_here = started;
                 self.rc = Some(rc);
@@ -417,6 +419,7 @@ impl App {
             }
             Msg::Engine(Err(e)) => self.engine_error = Some(e),
             Msg::EngineInfo { version, types } => {
+                crate::trace("motor listo (versión y formas de montar)");
                 self.engine_version = version;
                 self.caps = crate::mounts::caps(types);
                 self.caps_known = true;
@@ -717,6 +720,11 @@ impl App {
     /// checked with something in it.
     fn shot_mode_actions(&mut self) {
         let Ok(mode) = std::env::var("YABOX_SHOT_MODE") else { return };
+        // about: the About window (YA! Box's icon and logotype).
+        if mode == "about" {
+            self.info = Some(Info::About);
+            return;
+        }
         // signin:<service>: the wizard waiting for the sign-in in the browser.
         if let Some(id) = mode.strip_prefix("signin:") {
             self.open_wizard(Some(id));

@@ -4,10 +4,10 @@
 # engine inside, the name, version and oldest system in its Info.plist (the program's own), the
 # launch screen that gives it the whole screen, the icons at their sizes and the signature.
 #
-#   packaging/ios/check-ipa.sh [target/dist/YABox-<version>-iOS.ipa]
+#   packaging/ios/check-ipa.sh [target/dist/YA-Box-<version>-<build>-iOS.ipa]
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
-IPA="${1:-$(ls -t "$APP"/target/dist/YABox-*-iOS.ipa | head -n 1)}"
+IPA="${1:-$(ls -t "$APP"/target/dist/YA-Box-*-iOS.ipa | head -n 1)}"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$APP/Cargo.toml" | head -n 1)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/yabox-ipa.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT

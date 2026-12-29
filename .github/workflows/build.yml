@@ -2,12 +2,15 @@ name: Compilar
 
 # One universal installer per system, each with YA! Box and its engine (rclone, built from
 # engine/rclone) for both processors inside; when installed it keeps the computer's own:
-#   macOS    YA-Box-<versión>-macOS.dmg            Apple Silicon and Intel in one app
-#   Windows  YA-Box-<versión>-Windows-Setup.exe    x64 and ARM64 (offers WinFsp, which mounting needs)
-#   Linux    yabox_<versión>_all.deb              amd64 and arm64 (depends on fuse3)
-#   Android  YABox-<versión>-Android.apk          ARM64 and x64, the engine inside
-#   iPhone and iPad  YABox-<versión>-iOS.ipa      ARM64, the engine built into the app, with an
-#                                                 ad-hoc signature (AltStore, Sideloadly…)
+#   macOS    YA-Box-<versión>-<build>-macOS.dmg            Apple Silicon and Intel in one app
+#   Windows  YA-Box-<versión>-<build>-Windows-Setup.exe    x64 and ARM64 (offers WinFsp, which mounting needs)
+#   Linux    YA-Box-<versión>-<build>-Linux.deb            amd64 and arm64 (depends on fuse3)
+#   Android  YA-Box-<versión>-<build>-Android.apk          ARM64 and x64, the engine inside
+#   iPhone and iPad  YA-Box-<versión>-<build>-iOS.ipa      ARM64, the engine built into the app, with an
+#                                                          ad-hoc signature (AltStore, Sideloadly…)
+# such as YA-Box-1.0-A20261229-1-macOS.dmg. The build is build.txt's, the one of the app built and
+# installed on the person's computer (packaging/next-build.sh), so YA! Box's About window says the
+# same in every installer: «Versión 1.0 (Build A20261229-1)».
 # Each installer is also tried: installed, checked that it chose the computer's processor, that
 # YA! Box starts and that its engine runs, then removed. A tag like v0.2.0 also publishes the
 # installers as a GitHub release, with SHA256SUMS.txt.
@@ -51,6 +54,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Versión y build
+        # «1.0 (Build A20261229-1)», from Cargo.toml and build.txt (packaging/version.sh).
+        shell: bash
+        run: . packaging/version.sh && echo "TAG=$TAG" >> "$GITHUB_ENV" && echo "YA! Box $LABEL"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin, x86_64-apple-darwin
@@ -72,7 +79,7 @@ jobs:
         run: bash packaging/macos/check-dmg.sh
       - uses: actions/upload-artifact@v6
         with:
-          name: YA-Box-macOS
+          name: YA-Box-${{ env.TAG }}-macOS
           path: target/dist/*.dmg
 
   windows:
@@ -82,6 +89,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Versión y build
+        shell: bash
+        run: . packaging/version.sh && echo "TAG=$TAG" >> "$GITHUB_ENV" && echo "YA! Box $LABEL"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc, aarch64-pc-windows-msvc
@@ -109,7 +119,7 @@ jobs:
         run: ./packaging/windows/check-installer.ps1
       - uses: actions/upload-artifact@v6
         with:
-          name: YA-Box-Windows
+          name: YA-Box-${{ env.TAG }}-Windows
           path: target/dist/*.exe
 
   linux:
@@ -120,6 +130,9 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
+      - name: Versión y build
+        shell: bash
+        run: . packaging/version.sh && echo "TAG=$TAG" >> "$GITHUB_ENV" && echo "YA! Box $LABEL"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
@@ -148,7 +161,7 @@ jobs:
         run: docker run --rm --platform linux/arm64 -v "$PWD:/w" -w /w ubuntu:22.04 bash -c "apt-get update -qq > /dev/null && bash packaging/linux/check-deb.sh"
       - uses: actions/upload-artifact@v6
         with:
-          name: YA-Box-Linux
+          name: YA-Box-${{ env.TAG }}-Linux
           path: target/dist/*.deb
 
   ios:
@@ -158,6 +171,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Versión y build
+        shell: bash
+        run: . packaging/version.sh && echo "TAG=$TAG" >> "$GITHUB_ENV" && echo "YA! Box $LABEL"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -174,7 +190,7 @@ jobs:
         run: bash packaging/ios/check-ipa.sh
       - uses: actions/upload-artifact@v6
         with:
-          name: YA-Box-iOS
+          name: YA-Box-${{ env.TAG }}-iOS
           path: target/dist/*.ipa
 
   android:
@@ -182,6 +198,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
+      - name: Versión y build
+        shell: bash
+        run: . packaging/version.sh && echo "TAG=$TAG" >> "$GITHUB_ENV" && echo "YA! Box $LABEL"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android, x86_64-linux-android
@@ -226,11 +245,10 @@ jobs:
         # Without --target it builds every processor in mobile/Cargo.toml (ARM64 and x64) into
         # one APK; Android installs the part for its own processor.
         run: cargo apk build -p yabox-mobile --release
-      - name: Nombre con la versión y comprobación
+      - name: Nombre con la versión y la build, y comprobación
         run: |
-          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           mkdir -p target/dist
-          APK="target/dist/YABox-$VERSION-Android.apk"
+          APK="target/dist/YA-Box-$TAG-Android.apk"
           cp target/release/apk/YABox.apk "$APK"
           LIST="$(unzip -l "$APK")"
           echo "$LIST"
@@ -240,7 +258,7 @@ jobs:
           echo "El APK lleva la app y el motor para ARM64 y x64."
       - uses: actions/upload-artifact@v6
         with:
-          name: YA-Box-Android
+          name: YA-Box-${{ env.TAG }}-Android
           path: target/dist/*.apk
 
   publicar:
@@ -252,6 +270,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+      - name: Versión y build
+        shell: bash
+        run: . packaging/version.sh && echo "LABEL=$LABEL" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v6
         with:
           path: dist
@@ -261,4 +283,4 @@ jobs:
       - name: Crear la versión con los instaladores
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "YA! Box ${GITHUB_REF_NAME#v}" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "YA! Box $LABEL" --generate-notes

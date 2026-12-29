@@ -3,7 +3,7 @@
 # the Visual C++ Redistributable, that YA! Box starts and that its engine runs (--selftest), then
 # uninstalls it and checks nothing is left.
 #
-#   powershell -ExecutionPolicy Bypass -File packaging\windows\check-installer.ps1 [target\dist\YA-Box-<version>-Windows-Setup.exe]
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\check-installer.ps1 [target\dist\YA-Box-<version>-<build>-Windows-Setup.exe]
 param([string]$Setup)
 $ErrorActionPreference = 'Stop'
 $App = (Resolve-Path "$PSScriptRoot\..\..").Path

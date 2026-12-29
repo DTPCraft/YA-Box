@@ -3,12 +3,18 @@
 ; PC has and installs only the ones made for it. YA! Box mounts the clouds as drives through
 ; WinFsp (free): when the PC doesn't have it, the installer offers to download it from its makers
 ; (github.com/winfsp/winfsp) and install it. Compiled with Inno Setup 6.3 or later by
-; build-installer.ps1 or the GitHub build, which pass the version and WinFsp's link:
-;   ISCC.exe /DAppVersion=0.1.0 /DWinFspUrl=https://… packaging\windows\yabox.iss
+; build-installer.ps1 or the GitHub build, which pass the version, the build and WinFsp's link:
+;   ISCC.exe /DAppVersion=1.0.0 /DAppShort=1.0 /DAppBuild=A20261229-1 /DWinFspUrl=https://… packaging\windows\yabox.iss
 ; Paths are relative to this file; the programs and engines must be built first.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+#ifndef AppShort
+  #define AppShort AppVersion
+#endif
+#ifndef AppBuild
+  #define AppBuild "A00000000-0"
 #endif
 #ifndef WinFspUrl
   #define WinFspUrl "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi"
@@ -19,7 +25,9 @@
 AppId={{8A3D5C21-7B4E-4F19-9C2A-0BA0B0B0B001}
 AppName=YA! Box
 AppVersion={#AppVersion}
-AppVerName=YA! Box {#AppVersion}
+AppVerName=YA! Box {#AppShort} (Build {#AppBuild})
+VersionInfoVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppShort} (Build {#AppBuild})
 AppPublisher=YA! Box
 AppComments=Tus nubes como discos de este equipo
 DefaultDirName={autopf}\YA! Box
@@ -33,7 +41,7 @@ MinVersion=10.0.19045
 ArchitecturesAllowed=x64compatible or arm64
 ArchitecturesInstallIn64BitMode=x64compatible or arm64
 OutputDir={#Root}\target\dist
-OutputBaseFilename=YA-Box-{#AppVersion}-Windows-Setup
+OutputBaseFilename=YA-Box-{#AppShort}-{#AppBuild}-Windows-Setup
 SetupIconFile={#Root}\assets\icons-app\yabox.ico
 UninstallDisplayIcon={app}\YABox.exe
 UninstallDisplayName=YA! Box

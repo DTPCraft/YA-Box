@@ -21,10 +21,18 @@ pub const GAP: f32 = 10.0;
 
 impl App {
     fn apply_look(&mut self, ctx: &egui::Context) {
-        // The system's own appearance: the mounted disks' icons (Explorer, the desktop) follow it.
+        // The system's own appearance: the mounted disks' icons (Explorer, the desktop) and the
+        // Dock's icon follow it.
         if let Some(system) = ctx.system_theme() {
-            if theme::set_system_dark(system == egui::Theme::Dark) && self.frame > 1 {
+            let dark = system == egui::Theme::Dark;
+            let changed = theme::set_system_dark(dark);
+            if changed && self.frame > 1 {
                 self.refresh_desktop_icons();
+            }
+            // After eframe set its own (light) icon in the first frames, then at every change.
+            #[cfg(target_os = "macos")]
+            if self.frame == 3 || (changed && self.frame > 3) {
+                crate::icons::set_dock_icon(dark);
             }
         }
         let dark = match self.settings.look {
@@ -378,19 +386,40 @@ impl App {
         let modal = egui::Modal::new(egui::Id::unique("info")).backdrop_color(Color32::from_black_alpha(120)).frame(egui::Frame::NONE.fill(pal.card).corner_radius(14).stroke(Stroke::new(1.0, pal.line)).inner_margin(egui::Margin::same(22))).show(ctx, |ui| {
             match info {
                 crate::app::Info::About => {
-                    ui.set_width(360.0);
+                    // Square, as the YA! family's About windows (asked for on 2026-12-29): the icon
+                    // on top, the logotype under it in the same proportion as in YA! Font's and
+                    // YA! Design's (the icon 112 points, the logotype 200 wide), then the version
+                    // with its build, what YA! Box does and its family; the button at the foot.
+                    const SIDE: f32 = 360.0;
+                    ui.set_width(SIDE);
+                    ui.set_height(SIDE);
+                    let ppp = ui.ctx().pixels_per_point();
+                    let image = |ui: &mut egui::Ui, id: egui::TextureId, size: Vec2| {
+                        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                        ui.painter().image(id, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    };
                     ui.vertical_centered(|ui| {
-                        if let Some(tex) = crate::icons::app_icon(ui.ctx(), 192) {
-                            let (r, _) = ui.allocate_exact_size(Vec2::splat(96.0), Sense::hover());
-                            ui.painter().image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                        ui.add_space(16.0);
+                        if let Some(tex) = crate::icons::app_icon(ui.ctx(), (112.0 * ppp).ceil().clamp(112.0, 512.0) as u32) {
+                            image(ui, tex.id(), Vec2::splat(112.0));
                         }
-                        ui.label(egui::RichText::new("YA! Box").font(theme::semibold(20.0)).color(pal.ink));
-                        ui.label(egui::RichText::new(tf("Versión {}", "Version {}", &[&env!("CARGO_PKG_VERSION")])).size(12.0).color(pal.muted));
+                        // The «YA! Box» logotype (the person's), drawn at the screen's density.
+                        match crate::icons::wordmark_texture(ui.ctx(), (200.0 * ppp).round() as u32) {
+                            Some((tex, [w, h])) => image(ui, tex.id(), Vec2::new(200.0, 200.0 * h as f32 / w.max(1) as f32)),
+                            None => {
+                                ui.label(egui::RichText::new("YA! Box").font(theme::semibold(20.0)).color(pal.ink));
+                            }
+                        }
                         ui.add_space(6.0);
+                        // «Versión 1.0 (Build A20261229-1)»: the stage, the date and the day's build.
+                        ui.label(egui::RichText::new(tf("Versión {}", "Version {}", &[&crate::brand::version_label()])).size(12.0).color(pal.muted));
+                        ui.add_space(14.0);
                         ui.label(egui::RichText::new(t("Tus nubes como discos de este equipo: monta, sincroniza, busca duplicados, renombra e indexa.", "Your clouds as disks of this computer: mount, sync, find duplicates, rename and index.")).size(12.5).color(pal.ink));
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(t("De la familia YA! (YA! Font, YA! Design).", "Of the YA! family (YA! Font, YA! Design).")).size(11.5).color(pal.muted));
-                        ui.add_space(10.0);
+                    });
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                        ui.add_space(6.0);
                         if theme::primary_button(ui, &pal, t("Cerrar", "Close"), true).clicked() {
                             close = true;
                         }
@@ -481,6 +510,9 @@ impl eframe::App for App {
     fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         self.frame += 1;
+        if self.frame <= 2 {
+            crate::trace(if self.frame == 1 { "primer cuadro" } else { "segundo cuadro (ya se ve)" });
+        }
         self.drain();
         self.apply_look(&ctx);
         self.screenshot_step(&ctx);

@@ -53,7 +53,7 @@ impl App {
                 self.identity_section(ui);
                 theme::section(ui, &pal, "s-engine", t("Motor", "Engine"), t("El motor de YA! Box, que trabaja en segundo plano.", "YA! Box's engine, which works in the background."), |ui| {
                     let v = if self.engine_version.is_empty() { "—".into() } else { self.engine_version.split('-').next().unwrap_or("").trim_start_matches('v').to_string() };
-                    theme::form_row(ui, &pal, t("Versión", "Version"), lw, |ui| ui.label(egui::RichText::new(format!("YA! Box {} · {}", env!("CARGO_PKG_VERSION"), v)).size(11.5)));
+                    theme::form_row(ui, &pal, t("Versión", "Version"), lw, |ui| ui.label(egui::RichText::new(format!("YA! Box {} · {}", crate::brand::version_label(), v)).size(11.5)));
                     let conf = crate::paths::engine_config().display().to_string();
                     theme::form_row(ui, &pal, t("Conexiones", "Connections"), lw, |ui| theme::path_label(ui, &pal, &conf));
                     let cache = crate::paths::cache_dir().display().to_string();

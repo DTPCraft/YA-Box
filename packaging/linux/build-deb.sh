@@ -2,8 +2,9 @@
 # YA! Box for Linux (Debian, Ubuntu, Linux Mint, Pop!_OS, Raspberry Pi OS 64-bit…): one .deb for
 # 64-bit PCs (amd64) and ARM computers (arm64). It carries both programs and both engines (rclone,
 # from engine/rclone); when it's installed it keeps the pair the computer needs, removes the other
-# and adds YA! Box to the applications menu: target/dist/yabox_<version>_all.deb. It depends on
-# fuse3, which mounts the clouds as disks.
+# and adds YA! Box to the applications menu: target/dist/YA-Box-<version>-<build>-Linux.deb, such
+# as YA-Box-1.0-A20261229-1-Linux.deb (Debian's version: 1.0.0~A20261229.1). It depends on fuse3,
+# which mounts the clouds as disks.
 #
 #   packaging/linux/build-deb.sh             builds everything first
 #   packaging/linux/build-deb.sh --no-build  uses what is already built
@@ -15,7 +16,8 @@
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$APP"
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+# The version and the build (build.txt): DEB_VERSION, TAG…
+. packaging/version.sh
 X64=target/x86_64-unknown-linux-gnu/release/YABox
 ARM=target/aarch64-unknown-linux-gnu/release/YABox
 EX64=engine/bin/linux-amd64/yabox-engine
@@ -52,10 +54,14 @@ install -m 755 "$EX64" "$ROOT/usr/lib/yabox/amd64/yabox-engine"
 install -m 755 "$ARM" "$ROOT/usr/lib/yabox/arm64/YABox"
 install -m 755 "$EARM" "$ROOT/usr/lib/yabox/arm64/yabox-engine"
 install -m 644 packaging/linux/yabox.desktop "$ROOT/usr/share/applications/yabox.desktop"
-for n in 16 32 48 64 128 256 512; do
+# The icon at every size of the file managers' and menus' views (src/icons.rs, LINUX_SIZES), and
+# the drawing itself, scalable, for any other.
+for n in 16 22 24 32 48 64 96 128 256 512 1024; do
   mkdir -p "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps"
   install -m 644 "assets/icons-app/yabox-$n.png" "$ROOT/usr/share/icons/hicolor/${n}x${n}/apps/yabox.png"
 done
+mkdir -p "$ROOT/usr/share/icons/hicolor/scalable/apps"
+install -m 644 assets/icons-app/yabox.svg "$ROOT/usr/share/icons/hicolor/scalable/apps/yabox.svg"
 {
   echo "YA! Box"
   echo
@@ -71,7 +77,7 @@ done
 SIZE_KB="$(du -sk "$ROOT/usr" | cut -f1)"
 cat > "$ROOT/DEBIAN/control" <<CONTROL
 Package: yabox
-Version: $VERSION
+Version: $DEB_VERSION
 Section: utils
 Priority: optional
 Architecture: all
@@ -130,7 +136,7 @@ exit 0
 POSTRM
 chmod 755 "$ROOT/DEBIAN/preinst" "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/postrm"
 
-DEB="$APP/target/dist/yabox_${VERSION}_all.deb"
+DEB="$APP/target/dist/YA-Box-$TAG-Linux.deb"
 rm -f "$DEB"
 dpkg-deb --build --root-owner-group "$ROOT" "$DEB" >/dev/null
 echo "Listo: $DEB ($(du -h "$DEB" | cut -f1)); pide glibc $GLIBC o posterior."

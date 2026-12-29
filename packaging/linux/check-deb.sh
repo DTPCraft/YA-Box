@@ -3,10 +3,10 @@
 # (which brings fuse3), checks that it kept the programs of this computer's processor, that YA! Box
 # starts and that its engine runs (--selftest), then removes it and checks nothing is left.
 #
-#   sudo packaging/linux/check-deb.sh [target/dist/yabox_<version>_all.deb]
+#   sudo packaging/linux/check-deb.sh [target/dist/YA-Box-<version>-<build>-Linux.deb]
 set -euo pipefail
 APP="$(cd "$(dirname "$0")/../.." && pwd)"
-DEB="${1:-$(ls -t "$APP"/target/dist/yabox_*_all.deb | head -n 1)}"
+DEB="${1:-$(ls -t "$APP"/target/dist/YA-Box-*-Linux.deb | head -n 1)}"
 ok=1
 check() { if eval "$2"; then echo "✓ $1"; else echo "✗ $1"; ok=0; fi; }
 export DEBIAN_FRONTEND=noninteractive

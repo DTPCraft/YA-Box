@@ -10,7 +10,204 @@ use std::fmt::Write as _;
 
 include!(concat!(env!("OUT_DIR"), "/icons_table.rs"));
 
-pub const APP_ICON_SVG: &str = include_str!("../assets/yabox-icon.svg");
+/// The person's drawing for YA! Box's icon (2026-12-29, «YA! Box App Icon.svg» in the «YA! Iconos»
+/// folder): the open box, the two arrows of syncing and the YA! family's asterisk.
+pub const DRAWING_SVG: &str = include_str!("../assets/yabox-drawing.svg");
+/// The «YA! Box» logotype, the person's too («YA! Box Logo.svg»; the About window).
+pub const LOGO_SVG: &str = include_str!("../assets/yabox-logo.svg");
+
+/// How a drawing is coloured: as drawn, for a dark tile or background, or in one colour (white).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Light,
+    Dark,
+    Mono,
+}
+
+/// An SVG's elements (what is inside its `<svg>`, in a group with the `<svg>`'s own style, such
+/// as its fill rule and its round line joins) and their box in its own units, strokes included
+/// (measured without its page size, so both are in the same units).
+fn parts_of(svg: &str) -> (String, [f32; 4]) {
+    let open = svg.find("<svg").and_then(|i| svg[i..].find('>').map(|j| (i, i + j + 1)));
+    let start = open.map(|(_, e)| e).unwrap_or(0);
+    let end = svg.rfind("</svg>").unwrap_or(svg.len());
+    let style = open
+        .and_then(|(s, e)| {
+            let tag = &svg[s..e];
+            let v = tag.find(" style=\"")? + 8;
+            tag[v..].find('"').map(|n| tag[v..v + n].to_string())
+        })
+        .unwrap_or_default();
+    let inner = format!("<g style=\"{style}\">{}</g>", &svg[start..end]);
+    let bare = format!("<svg xmlns=\"http://www.w3.org/2000/svg\">{inner}</svg>");
+    let bbox = resvg::usvg::Tree::from_str(&bare, &resvg::usvg::Options::default())
+        .ok()
+        .map(|t| {
+            let r = t.root().abs_stroke_bounding_box();
+            [r.x(), r.y(), r.width(), r.height()]
+        })
+        .unwrap_or([0.0, 0.0, 1024.0, 1024.0]);
+    (inner, bbox)
+}
+
+fn drawing_parts() -> &'static (String, [f32; 4]) {
+    static PARTS: std::sync::OnceLock<(String, [f32; 4])> = std::sync::OnceLock::new();
+    PARTS.get_or_init(|| parts_of(DRAWING_SVG))
+}
+
+/// A colour as an SVG drawing writes it: `#RRGGBB`, `#RGB`, `rgb(r,g,b)`, `white` or `black`.
+fn parse_color(v: &str) -> Option<[u8; 3]> {
+    let v = v.trim();
+    if let Some(h) = v.strip_prefix('#') {
+        let h: String = if h.len() == 3 { h.chars().flat_map(|c| [c, c]).collect() } else { h.to_string() };
+        let n = u32::from_str_radix(&h, 16).ok().filter(|_| h.len() == 6)?;
+        return Some([(n >> 16) as u8, (n >> 8) as u8, n as u8]);
+    }
+    if let Some(body) = v.strip_prefix("rgb(").and_then(|b| b.strip_suffix(')')) {
+        let p: Vec<u8> = body.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        return (p.len() == 3).then(|| [p[0], p[1], p[2]]);
+    }
+    match v.to_ascii_lowercase().as_str() {
+        "white" => Some([255; 3]),
+        "black" => Some([0; 3]),
+        _ => None,
+    }
+}
+
+/// Every fill and stroke colour of an SVG's elements (as attributes or in their `style`) changed
+/// by `f` (whether it is a stroke, and the colour), which may leave it as it is (`None`).
+fn map_paint(svg: &str, f: impl Fn(bool, [u8; 3]) -> Option<String>) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    loop {
+        let next = ["fill:", "stroke:", "fill=\"", "stroke=\""].iter().filter_map(|k| rest.find(k).map(|i| (i, *k))).min_by_key(|(i, _)| *i);
+        let Some((i, key)) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..i + key.len()]);
+        rest = &rest[i + key.len()..];
+        let end = rest.find([';', '"', '\'']).unwrap_or(rest.len());
+        match parse_color(&rest[..end]).and_then(|c| f(key.starts_with("stroke"), c)) {
+            Some(new) => out.push_str(&new),
+            None => out.push_str(&rest[..end]),
+        }
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// Whether a colour is one of the drawing's near-whites (the box's faces).
+fn is_face(c: [u8; 3]) -> bool {
+    c.iter().all(|v| *v >= 230)
+}
+
+fn recolor(inner: &str, look: Look) -> String {
+    match look {
+        Look::Light => inner.to_string(),
+        // On dark: the box's faces dark like the tile, its lines and the arrows a lighter violet,
+        // its sides a little lighter; the asterisk stays green.
+        Look::Dark => map_paint(inner, |_, c| match c {
+            c if is_face(c) => Some("#2C2A34".into()),
+            [100, 50, 200] => Some("#9C7DFF".into()),
+            [110, 60, 210] => Some("#7A50E4".into()),
+            [64, 64, 135] => Some("#6E64C8".into()),
+            _ => None,
+        }),
+        // One colour (Android's themed icons tint it): white where the drawing has colour, and the
+        // faces cut out (black, in a mask: what they cover stays hidden, as in the drawing).
+        Look::Mono => map_paint(&inner.replace("fill-opacity:0.95", "fill-opacity:1"), |_, c| Some(if is_face(c) { "#000000".into() } else { "#FFFFFF".into() })),
+    }
+}
+
+/// The drawing fitted into a `size` square centred on (`cx`, `cy`).
+fn drawing_in(cx: f32, cy: f32, size: f32, look: Look) -> String {
+    let (inner, [x, y, w, h]) = drawing_parts();
+    let k = size / w.max(*h);
+    let (tx, ty) = (cx - (x + w / 2.0) * k, cy - (y + h / 2.0) * k);
+    let drawing = format!("<g transform=\"translate({tx:.2} {ty:.2}) scale({k:.5})\">{}</g>", recolor(inner, look));
+    if look == Look::Mono {
+        // White through the drawing's own shapes (the cut-out faces hide what is under them).
+        format!(
+            "<defs><mask id=\"mono\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"1024\" height=\"1024\">{drawing}</mask></defs>\
+             <rect width=\"1024\" height=\"1024\" fill=\"#FFFFFF\" mask=\"url(#mono)\"/>"
+        )
+    } else {
+        drawing
+    }
+}
+
+/// The YA! family's tile (YA! Font's and YA! Design's): a rounded square of continuous curvature
+/// round (`cx`, `cy`), `r` from the centre to each side.
+fn squircle(cx: f32, cy: f32, r: f32) -> String {
+    let n = 5.0f32;
+    let mut d = String::new();
+    for i in 0..=240 {
+        let a = i as f32 / 240.0 * std::f32::consts::TAU;
+        let (s, c) = a.sin_cos();
+        let x = cx + r * c.signum() * c.abs().powf(2.0 / n);
+        let y = cy + r * s.signum() * s.abs().powf(2.0 / n);
+        let _ = write!(d, "{}{x:.2},{y:.2} ", if i == 0 { "M" } else { "L" });
+    }
+    d.push('Z');
+    d
+}
+
+/// The drawing's size on the tile (the tile is 824 of the icon's 1024): 10 % larger than the first
+/// drawing's 640 (asked for on 2026-12-29).
+const DRAWING_ON_TILE: f32 = 704.0;
+/// The tile's colours, light (top, bottom) and dark.
+const TILE_LIGHT: (&str, &str) = ("#FFFFFF", "#F1EEF8");
+const TILE_DARK: (&str, &str) = ("#3A3843", "#23212A");
+/// The colour behind the drawing where the system draws the tile itself (Android's adaptive icon).
+pub const TILE_COLOR: &str = "#F7F5FB";
+
+fn compose_icon(dark: bool) -> String {
+    let tile = squircle(512.0, 512.0, 412.0);
+    let (top, bottom) = if dark { TILE_DARK } else { TILE_LIGHT };
+    let (edge, edge_opacity) = if dark { ("#FFFFFF", "0.10") } else { ("#000000", "0.07") };
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\">\n\
+         <!-- YA! Box's icon (the person's drawing, 2026-12-29), on the YA! family's tile. -->\n\
+         <defs><linearGradient id=\"tile\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{top}\"/><stop offset=\"1\" stop-color=\"{bottom}\"/></linearGradient>\
+         <filter id=\"shadow\" x=\"-10%\" y=\"-10%\" width=\"120%\" height=\"130%\"><feGaussianBlur stdDeviation=\"14\"/></filter></defs>\n\
+         <path d=\"{tile}\" transform=\"translate(0 12)\" fill=\"#000000\" fill-opacity=\"0.28\" filter=\"url(#shadow)\"/>\n\
+         <path d=\"{tile}\" fill=\"url(#tile)\"/>\n\
+         <path d=\"{tile}\" fill=\"none\" stroke=\"{edge}\" stroke-opacity=\"{edge_opacity}\" stroke-width=\"2\"/>\n\
+         {}\n</svg>\n",
+        drawing_in(512.0, 512.0, DRAWING_ON_TILE, if dark { Look::Dark } else { Look::Light })
+    )
+}
+
+/// YA! Box's icon: the person's drawing on the family's tile, light, or dark (the window's dark
+/// appearance).
+pub fn app_svg(dark: bool) -> &'static str {
+    static LIGHT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static DARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if dark {
+        DARK.get_or_init(|| compose_icon(true))
+    } else {
+        LIGHT.get_or_init(|| compose_icon(false))
+    }
+}
+
+/// The «YA! Box» logotype cut to its own size (and lighter on a dark background).
+pub fn wordmark_svg(dark: bool) -> String {
+    static PARTS: std::sync::OnceLock<(String, [f32; 4])> = std::sync::OnceLock::new();
+    let (inner, [x, y, w, h]) = PARTS.get_or_init(|| parts_of(LOGO_SVG));
+    let inner = if dark { map_paint(inner, |_, c| (c == [100, 50, 200]).then(|| "#A68BFF".to_string())) } else { inner.clone() };
+    format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\">{inner}</svg>")
+}
+
+/// The logotype's width over its height.
+pub fn wordmark_aspect() -> f32 {
+    let (_, [_, _, w, h]) = parts_of(LOGO_SVG);
+    if h > 0.0 {
+        w / h
+    } else {
+        3.0
+    }
+}
 
 thread_local! {
     static CACHE: RefCell<HashMap<(String, u32), Option<TextureHandle>>> = RefCell::new(HashMap::new());
@@ -58,18 +255,40 @@ pub fn paint_with(p: &egui::Painter, ctx: &egui::Context, name: &str, rect: Rect
     }
 }
 
-/// YA! Box's icon as a texture (welcome, About).
+/// YA! Box's icon as a texture (the wizard, About), light or dark as the window is.
 pub fn app_icon(ctx: &egui::Context, px: u32) -> Option<TextureHandle> {
-    let key = ("__app".to_string(), px);
+    let dark = ctx.theme() == egui::Theme::Dark;
+    let key = (format!("__app:{dark}"), px);
     if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
         return t;
     }
-    let made = rasterize(APP_ICON_SVG, px).map(|pm| {
+    let made = rasterize(app_svg(dark), px).map(|pm| {
         let img = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pm.data());
         ctx.load_texture("yabox-icon", img, egui::TextureOptions::LINEAR)
     });
     CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
     made
+}
+
+/// The «YA! Box» logotype as a texture `px` wide (and its height), light or dark as the window is.
+pub fn wordmark_texture(ctx: &egui::Context, px: u32) -> Option<(TextureHandle, [u32; 2])> {
+    let dark = ctx.theme() == egui::Theme::Dark;
+    let h = ((px as f32) / wordmark_aspect()).round().max(1.0) as u32;
+    let key = (format!("__logo:{dark}"), px);
+    if let Some(t) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return t.map(|t| (t, [px, h]));
+    }
+    let made = (|| {
+        let tree = resvg::usvg::Tree::from_str(&wordmark_svg(dark), &resvg::usvg::Options::default()).ok()?;
+        let size = tree.size();
+        let mut pm = resvg::tiny_skia::Pixmap::new(px, h)?;
+        let k = px as f32 / size.width();
+        resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pm.as_mut());
+        let img = egui::ColorImage::from_rgba_premultiplied([px as usize, h as usize], pm.data());
+        Some(ctx.load_texture("yabox-logo", img, egui::TextureOptions::LINEAR))
+    })();
+    CACHE.with(|c| c.borrow_mut().insert(key, made.clone()));
+    made.map(|t| (t, [px, h]))
 }
 
 /// A drawing (SVG) as PNG bytes, `px` wide.
@@ -82,44 +301,152 @@ pub fn svg_png(svg: &str, px: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The app's icon at every size the installers use (`--write-icons <folder>`): `yabox-<n>.png`
-/// from 16 to 1024 pixels (Linux), `yabox.icns` (the Mac) and `yabox.ico` (Windows: the small
-/// sizes as 32-bit bitmaps, 256 as PNG); for iPhone and iPad `yabox-ios-1024.png` (the whole
-/// square: iOS rounds its corners), and Android's launcher icons in `android/mipmap-*`.
+/// The sizes of the icon theme on Linux (every view of the file managers and menus: lists, icons
+/// small to huge; the drawing itself, scalable, for the rest).
+pub const LINUX_SIZES: [u32; 11] = [16, 22, 24, 32, 48, 64, 96, 128, 256, 512, 1024];
+
+/// The sizes in the Windows .ico files: Explorer's views (details, lists, small to extra-large
+/// icons, tiles) at every screen scale from 100 to 400 %.
+pub const ICO_SIZES: [u32; 15] = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 128, 256];
+
+/// The Android launcher icon's sizes: its folder under res/ and its width in pixels.
+pub const ANDROID_ICONS: [(&str, u32); 5] = [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)];
+
+/// The layered icon's description (Icon Composer's .icon): the tile's light gradient and one layer,
+/// the drawing, with a soft shadow, for every square icon (Mac, iPhone, iPad). macOS and iOS 26
+/// draw its tile and light, and make its dark, tinted and clear looks by themselves.
+pub const LAYERED_ICON_JSON: &str = r#"{
+  "fill" : {
+    "linear-gradient" : [
+      "srgb:1.00000,1.00000,1.00000,1.00000",
+      "srgb:0.94510,0.93333,0.97255,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "dibujo.svg",
+          "name" : "dibujo"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
+"#;
+
+/// Android's adaptive icon (its launcher masks it to its own shape) with its monochrome layer for
+/// themed icons, which follow the light and dark themes (Android 13 and later).
+pub const ANDROID_ADAPTIVE_XML: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background"/>
+    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+    <monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>
+</adaptive-icon>
+"#;
+
+/// The drawing alone on a 1024 canvas, as large as it is on a tile that fills `tile` of it.
+fn drawing_svg(tile: f32, look: Look) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\">{}</svg>\n",
+        drawing_in(512.0, 512.0, DRAWING_ON_TILE * tile / 824.0, look)
+    )
+}
+
+/// The layered icon's drawing layer: the drawing filling the canvas as it fills the tile.
+pub fn layered_icon_drawing() -> String {
+    drawing_svg(1024.0, Look::Light)
+}
+
+/// iPhone and iPad: the tile filling the whole square (iOS rounds the corners itself and shows
+/// transparent pixels as black).
+fn ios_icon_svg() -> String {
+    let (top, bottom) = TILE_LIGHT;
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\"><defs><linearGradient id=\"tile\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{top}\"/><stop offset=\"1\" stop-color=\"{bottom}\"/></linearGradient></defs>\
+         <rect width=\"1024\" height=\"1024\" fill=\"url(#tile)\"/>{}</svg>\n",
+        drawing_in(512.0, 512.0, DRAWING_ON_TILE * 1024.0 / 824.0, Look::Light)
+    )
+}
+
+/// The iPhone and iPad icon as PNG without transparency (red, green, blue), `px` wide.
+fn ios_icon_png(px: u32) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder as _;
+    let rgba = rasterize(&ios_icon_svg(), px).ok_or("no se pudo dibujar el icono")?.take_demultiplied();
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = vec![];
+    image::codecs::png::PngEncoder::new(&mut out).write_image(&rgb, px, px, image::ExtendedColorType::Rgb8).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The app's icon at every size the installers use (`--write-icons <folder>`), for every system
+/// and every view of its files, light and dark (asked for on 2026-12-28, as YA! Design's):
+/// - Linux: `yabox-<n>.png` at `LINUX_SIZES` (the icon theme's apps) and `yabox.svg` (scalable);
+/// - Windows: `yabox.ico` at `ICO_SIZES` (up to 48 as 32-bit bitmaps, which every Windows tool
+///   reads, the larger ones as PNG); kept as assets/icons-app/yabox.ico, which build.rs puts
+///   inside YABox.exe;
+/// - the Mac: `yabox.icns` (16 to 512 points, 1× and 2×) and `YABox.icon` (layered: macOS 26
+///   makes its dark, tinted and clear looks from it; packaging/macos/build-dmg.sh compiles it);
+/// - iPhone and iPad: `yabox-ios-1024.png` (kept as packaging/ios/AppIcon-1024.png) and the same
+///   layered icon for iOS 26's dark and tinted looks;
+/// - Android: `android/<mipmap-…>/ic_launcher.png` (older launchers), the adaptive icon's
+///   foreground and monochrome layers (themed icons, light and dark), `mipmap-anydpi-v26/
+///   ic_launcher.xml` and `values/ic_launcher_background.xml` (all kept in mobile/res);
+/// - `yabox-dark-<n>.png` and `yabox-dark.svg`: the icon on the dark tile (the window's own icon
+///   in its dark appearance).
 pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
+    let write = |p: std::path::PathBuf, bytes: &[u8]| -> Result<(), String> {
+        if let Some(d) = p.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(p, bytes).map_err(|e| e.to_string())
+    };
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    for px in [16, 32, 48, 64, 128, 256, 512, 1024] {
-        std::fs::write(dir.join(format!("yabox-{px}.png")), svg_png(APP_ICON_SVG, px)?).map_err(|e| e.to_string())?;
+    for px in LINUX_SIZES {
+        write(dir.join(format!("yabox-{px}.png")), &svg_png(app_svg(false), px)?)?;
+        write(dir.join(format!("yabox-dark-{px}.png")), &svg_png(app_svg(true), px)?)?;
     }
-    std::fs::write(dir.join("yabox.ico"), ico_bytes(APP_ICON_SVG)?).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("yabox.icns"), icns_bytes(APP_ICON_SVG)?).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("yabox-ios-1024.png"), svg_png(&full_bleed(APP_ICON_SVG), 1024)?).map_err(|e| e.to_string())?;
-    for (density, px) in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
-        let d = dir.join("android").join(format!("mipmap-{density}"));
-        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-        std::fs::write(d.join("ic_launcher.png"), svg_png(APP_ICON_SVG, px)?).map_err(|e| e.to_string())?;
+    write(dir.join("yabox.svg"), app_svg(false).as_bytes())?;
+    write(dir.join("yabox-dark.svg"), app_svg(true).as_bytes())?;
+    write(dir.join("yabox.ico"), &ico_bytes(app_svg(false))?)?;
+    write(dir.join("yabox.icns"), &icns_bytes(app_svg(false))?)?;
+    write(dir.join("yabox-ios-1024.png"), &ios_icon_png(1024)?)?;
+    write(dir.join("YABox.icon").join("icon.json"), LAYERED_ICON_JSON.as_bytes())?;
+    write(dir.join("YABox.icon").join("Assets").join("dibujo.svg"), layered_icon_drawing().as_bytes())?;
+    let android = dir.join("android");
+    for (folder, px) in ANDROID_ICONS {
+        write(android.join(folder).join("ic_launcher.png"), &svg_png(app_svg(false), px)?)?;
+        // The layers are 108 dp to the icon's 48; the launcher keeps a circle of 66 whole, so the
+        // tile's 824 goes to 60 dp.
+        let layer = px * 108 / 48;
+        write(android.join(folder).join("ic_launcher_foreground.png"), &svg_png(&drawing_svg(1024.0 * 60.0 / 108.0, Look::Light), layer)?)?;
+        write(android.join(folder).join("ic_launcher_monochrome.png"), &svg_png(&drawing_svg(1024.0 * 60.0 / 108.0, Look::Mono), layer)?)?;
     }
-    Ok(())
+    write(android.join("mipmap-anydpi-v26").join("ic_launcher.xml"), ANDROID_ADAPTIVE_XML.as_bytes())?;
+    write(
+        android.join("values").join("ic_launcher_background.xml"),
+        format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">{TILE_COLOR}</color>\n</resources>\n").as_bytes(),
+    )
 }
 
-/// The icon filling its whole square (iPhone and iPad draw their own rounded corners): the
-/// rounded square of the drawing, without margins or corners.
-pub fn full_bleed(svg: &str) -> String {
-    svg.replace("viewBox=\"0 0 1024 1024\"", "viewBox=\"100 100 824 824\"")
-        .replace("rx=\"186\"", "rx=\"0\"")
-        .lines()
-        .filter(|l| !l.contains("stroke-opacity=\"0.10\""))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// A drawing as a Windows .ico (16 to 256 pixels: the small sizes as 32-bit bitmaps, which every
-/// Windows tool reads, and 256 as PNG).
+/// A drawing as a Windows .ico at `ICO_SIZES`: up to 48 pixels as 32-bit bitmaps (which every
+/// Windows tool reads), the larger sizes as PNG.
 pub fn ico_bytes(svg: &str) -> Result<Vec<u8>, String> {
-    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
+    let sizes = ICO_SIZES;
     let mut images: Vec<Vec<u8>> = vec![];
     for &px in &sizes {
-        if px == 256 {
+        if px > 48 {
             images.push(svg_png(svg, px)?);
             continue;
         }
@@ -465,9 +792,47 @@ pub fn disk_sheet(services: &[([u8; 3], &str)], cell: u32) -> Result<Vec<u8>, St
     Ok(out)
 }
 
-/// The window icon (straight RGBA).
+/// macOS: the Dock's icon while YA! Box runs, light or dark as the system is (eframe sets it only
+/// once, at the start). The pixels are copied into the image (it keeps its own).
+#[cfg(target_os = "macos")]
+pub fn set_dock_icon(dark: bool) {
+    use objc2::AnyThread as _;
+    use objc2_app_kit::{NSApplication, NSBitmapImageRep, NSDeviceRGBColorSpace, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSSize};
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let px = 512u32;
+    let Some(pm) = rasterize(app_svg(dark), px) else { return };
+    let rgba = pm.take_demultiplied();
+    unsafe {
+        let Some(rep) = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            px as isize,
+            px as isize,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            (px * 4) as isize,
+            32,
+        ) else {
+            return;
+        };
+        let data = rep.bitmapData();
+        if data.is_null() {
+            return;
+        }
+        std::ptr::copy_nonoverlapping(rgba.as_ptr(), data, rgba.len().min((px * px * 4) as usize));
+        let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(px as f64, px as f64));
+        image.addRepresentation(&rep);
+        NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image));
+    }
+}
+
+/// The window icon (straight RGBA), light or dark as the system is when YA! Box starts.
 pub fn window_icon() -> egui::IconData {
-    match rasterize(APP_ICON_SVG, 256) {
+    match rasterize(app_svg(crate::theme::system_is_dark()), 256) {
         Some(pm) => egui::IconData { rgba: pm.take_demultiplied(), width: 256, height: 256 },
         None => egui::IconData::default(),
     }
@@ -481,6 +846,51 @@ mod tests {
             let svg = super::svg_source(name).unwrap();
             assert!(super::rasterize(&svg, 32).is_some(), "{name} no se dibuja");
         }
-        assert!(super::rasterize(super::APP_ICON_SVG, 64).is_some());
+        for dark in [false, true] {
+            assert!(super::rasterize(super::app_svg(dark), 64).is_some());
+        }
+    }
+
+    /// The person's drawing is measured by what is drawn, and lands whole inside the tile (10 %
+    /// larger than the first one, and still clear of its rounded corners).
+    #[test]
+    fn drawing_fits_the_tile() {
+        let (_, [x, y, w, h]) = super::drawing_parts();
+        assert!(*w > 50.0 && *h > 50.0, "medida del dibujo: {x} {y} {w} {h}");
+        // The drawing alone, as large as on the tile: every pixel of it inside the tile's shape.
+        let px = 256u32;
+        let alone = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\">{}</svg>", super::drawing_in(512.0, 512.0, super::DRAWING_ON_TILE, super::Look::Light));
+        let pm = super::rasterize(&alone, px).unwrap();
+        let r = 412.0 * px as f32 / 1024.0;
+        let mut drawn = 0;
+        for yy in 0..px {
+            for xx in 0..px {
+                if pm.pixel(xx, yy).map(|p| p.alpha()).unwrap_or(0) > 24 {
+                    drawn += 1;
+                    let (dx, dy) = ((xx as f32 + 0.5 - px as f32 / 2.0).abs() / r, (yy as f32 + 0.5 - px as f32 / 2.0).abs() / r);
+                    assert!(dx.powi(5) + dy.powi(5) <= 1.0, "el dibujo se sale del recuadro en {xx},{yy}");
+                }
+            }
+        }
+        assert!(drawn > (px * px / 5) as usize, "el dibujo ocupa el recuadro ({drawn} píxeles)");
+        // The icon's corners stay clear (the tile is rounded) and its middle is drawn on.
+        let icon = super::rasterize(super::app_svg(false), 128).unwrap();
+        assert_eq!(icon.pixel(1, 1).map(|p| p.alpha()), Some(0));
+        assert!(icon.pixel(64, 64).map(|p| p.alpha()).unwrap_or(0) > 0);
+        let (_, [_, _, lw, lh]) = super::parts_of(super::LOGO_SVG);
+        assert!(lw > lh * 2.0, "el logotipo es más ancho que alto: {lw} × {lh}");
+    }
+
+    /// The drawing's own colours are found and changed for the dark icon and the one-colour one.
+    #[test]
+    fn drawing_takes_each_look() {
+        let (inner, _) = super::drawing_parts();
+        let dark = super::recolor(inner, super::Look::Dark);
+        assert!(dark.contains("#9C7DFF") && dark.contains("#2C2A34"), "el icono oscuro cambia sus colores");
+        let mono = super::recolor(inner, super::Look::Mono);
+        assert!(!mono.contains("rgb("), "el icono de un color no deja colores");
+        assert_eq!(super::parse_color("rgb(100,50,200)"), Some([100, 50, 200]));
+        assert_eq!(super::parse_color("#fff"), Some([255, 255, 255]));
+        assert!(super::wordmark_svg(true).contains("#A68BFF"));
     }
 }

@@ -46,7 +46,8 @@ done
 rustup target add aarch64-linux-android x86_64-linux-android
 command -v cargo-apk >/dev/null 2>&1 || cargo install cargo-apk --version 0.10.0 --locked
 
-VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+# The version and the build (build.txt): TAG, «1.0-A20261229-1».
+. packaging/version.sh
 if [ -z "${CARGO_APK_RELEASE_KEYSTORE:-}" ]; then
   KS="$HOME/.android/debug.keystore"
   if [ ! -f "$KS" ]; then
@@ -61,8 +62,8 @@ fi
 # Without --target it builds every processor in mobile/Cargo.toml (ARM64 and x64) into one APK.
 cargo apk build -p yabox-mobile --release
 mkdir -p target/dist
-cp target/release/apk/YABox.apk "target/dist/YABox-$VERSION-Android.apk"
+cp target/release/apk/YABox.apk "target/dist/YA-Box-$TAG-Android.apk"
 echo ""
-echo "Listo: target/dist/YABox-$VERSION-Android.apk"
+echo "Listo: target/dist/YA-Box-$TAG-Android.apk"
 echo "Para instalarlo en un teléfono conectado por USB (con depuración USB activada):"
-echo "  $ANDROID_HOME/platform-tools/adb install -r target/dist/YABox-$VERSION-Android.apk"
+echo "  $ANDROID_HOME/platform-tools/adb install -r target/dist/YA-Box-$TAG-Android.apk"
