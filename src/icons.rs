@@ -153,27 +153,62 @@ fn squircle(cx: f32, cy: f32, r: f32) -> String {
     d
 }
 
-/// The drawing's size on the tile (the tile is 824 of the icon's 1024): 10 % larger than the first
-/// drawing's 640 (asked for on 2026-12-29).
-const DRAWING_ON_TILE: f32 = 704.0;
+/// The drawing's size on the icon's 1024 points (its tile is 824): 598, the share of the tile YA!
+/// Font's drawing takes (asked for on 2026-12-29: YA! Box's icon in its tile as YA! Font's).
+const DRAWING_ON_TILE: f32 = 598.0;
 /// The tile's colours, light (top, bottom) and dark.
 const TILE_LIGHT: (&str, &str) = ("#FFFFFF", "#F1EEF8");
 const TILE_DARK: (&str, &str) = ("#3A3843", "#23212A");
-/// The colour behind the drawing where the system draws the tile itself (Android's adaptive icon).
-pub const TILE_COLOR: &str = "#F7F5FB";
+/// The colour behind the drawing where the system draws the tile itself (Android's adaptive icon),
+/// by day and at night (as YA! Font's).
+pub const TILE_COLOR: &str = "#FFFFFF";
+pub const TILE_COLOR_NIGHT: &str = "#23212A";
 
+/// The icon on the YA! family's tile, drawn as YA! Font draws its own (its src/appicon.rs,
+/// 2026-12-29): the outline macOS apps share (824 of the 1024 points), Apple's shadow 12 points
+/// straight down (ten outlines growing to 14 points as they fade), the plate light or dark with a
+/// hairline edge, macOS 26's glass edge (a light rim inside the outline, brightest at the top left,
+/// and the bottom edge a little darker, as light falls from above) and the drawing in the middle.
 fn compose_icon(dark: bool) -> String {
     let tile = squircle(512.0, 512.0, 412.0);
     let (top, bottom) = if dark { TILE_DARK } else { TILE_LIGHT };
-    let (edge, edge_opacity) = if dark { ("#FFFFFF", "0.10") } else { ("#000000", "0.07") };
+    let mut defs = format!(
+        "<path id=\"t\" d=\"{tile}\"/><clipPath id=\"inside\"><path d=\"{tile}\"/></clipPath>\
+         <linearGradient id=\"plate\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"100\" x2=\"0\" y2=\"924\"><stop offset=\"0\" stop-color=\"{top}\"/><stop offset=\"1\" stop-color=\"{bottom}\"/></linearGradient>\
+         <linearGradient id=\"shade\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"{:.2}\" x2=\"0\" y2=\"924\"><stop offset=\"0\" stop-color=\"#000000\" stop-opacity=\"0\"/><stop offset=\"1\" stop-color=\"#000000\" stop-opacity=\"{:.4}\"/></linearGradient>",
+        100.0 + 824.0 * 0.82,
+        (if dark { 40.0 } else { 14.0 }) / 255.0
+    );
+    let mut shadow = String::new();
+    for i in 0..10 {
+        let k = i as f32 / 9.0;
+        let alpha = ((if dark { 30.0 } else { 20.0 }) * (1.0 - k * 0.85)).round().max(1.0) / 255.0;
+        let s = (412.0 + 14.0 * k) / 412.0;
+        let _ = write!(shadow, "<use xlink:href=\"#t\" transform=\"translate(512 524) scale({s:.5}) translate(-512 -512)\" fill=\"#000000\" fill-opacity=\"{alpha:.4}\"/>");
+    }
+    // The glass edge: three rims (32, 14 and 5 points wide, half of each inside the tile), each
+    // fading from the top left to the bottom right.
+    let (strong, weak): (u32, u32) = if dark { (110, 26) } else { (235, 90) };
+    let mut rims = String::new();
+    for (n, (width, div)) in [(32, 5), (14, 2), (5, 1)].into_iter().enumerate() {
+        let (a, b) = (strong / div, weak / div);
+        let _ = write!(
+            defs,
+            "<linearGradient id=\"rim{n}\" gradientUnits=\"userSpaceOnUse\" x1=\"100\" y1=\"100\" x2=\"924\" y2=\"924\"><stop offset=\"0\" stop-color=\"#FFFFFF\" stop-opacity=\"{:.4}\"/><stop offset=\"0.55\" stop-color=\"#FFFFFF\" stop-opacity=\"{:.4}\"/><stop offset=\"1\" stop-color=\"#FFFFFF\" stop-opacity=\"{:.4}\"/></linearGradient>",
+            a as f32 / 255.0,
+            ((a + b) / 3) as f32 / 255.0,
+            b as f32 / 255.0
+        );
+        let _ = write!(rims, "<use xlink:href=\"#t\" fill=\"none\" stroke=\"url(#rim{n})\" stroke-width=\"{width}\"/>");
+    }
+    let (edge, edge_opacity) = if dark { ("#FFFFFF", 28.0 / 255.0) } else { ("#000000", 30.0 / 255.0) };
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\">\n\
-         <!-- YA! Box's icon (the person's drawing, 2026-12-29), on the YA! family's tile. -->\n\
-         <defs><linearGradient id=\"tile\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{top}\"/><stop offset=\"1\" stop-color=\"{bottom}\"/></linearGradient>\
-         <filter id=\"shadow\" x=\"-10%\" y=\"-10%\" width=\"120%\" height=\"130%\"><feGaussianBlur stdDeviation=\"14\"/></filter></defs>\n\
-         <path d=\"{tile}\" transform=\"translate(0 12)\" fill=\"#000000\" fill-opacity=\"0.28\" filter=\"url(#shadow)\"/>\n\
-         <path d=\"{tile}\" fill=\"url(#tile)\"/>\n\
-         <path d=\"{tile}\" fill=\"none\" stroke=\"{edge}\" stroke-opacity=\"{edge_opacity}\" stroke-width=\"2\"/>\n\
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 1024 1024\">\n\
+         <!-- YA! Box's icon (the person's drawing, 2026-12-29), on the YA! family's tile, as YA! Font's. -->\n\
+         <defs>{defs}</defs>\n{shadow}\n\
+         <use xlink:href=\"#t\" fill=\"url(#plate)\"/>\n\
+         <use xlink:href=\"#t\" fill=\"none\" stroke=\"{edge}\" stroke-opacity=\"{edge_opacity:.4}\" stroke-width=\"2\"/>\n\
+         <g clip-path=\"url(#inside)\">{rims}<use xlink:href=\"#t\" fill=\"none\" stroke=\"url(#shade)\" stroke-width=\"10\"/></g>\n\
          {}\n</svg>\n",
         drawing_in(512.0, 512.0, DRAWING_ON_TILE, if dark { Look::Dark } else { Look::Light })
     )
@@ -401,8 +436,9 @@ fn ios_icon_png(px: u32) -> Result<Vec<u8>, String> {
 /// - iPhone and iPad: `yabox-ios-1024.png` (kept as packaging/ios/AppIcon-1024.png) and the same
 ///   layered icon for iOS 26's dark and tinted looks;
 /// - Android: `android/<mipmap-…>/ic_launcher.png` (older launchers), the adaptive icon's
-///   foreground and monochrome layers (themed icons, light and dark), `mipmap-anydpi-v26/
-///   ic_launcher.xml` and `values/ic_launcher_background.xml` (all kept in mobile/res);
+///   foreground and monochrome layers (themed icons, light and dark), its night foreground
+///   (`mipmap-night-…`), `mipmap-anydpi-v26/ic_launcher.xml` and `values[-night]/
+///   ic_launcher_background.xml` (all kept in mobile/res);
 /// - `yabox-dark-<n>.png` and `yabox-dark.svg`: the icon on the dark tile (the window's own icon
 ///   in its dark appearance).
 pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
@@ -425,19 +461,23 @@ pub fn write_app_icons(dir: &std::path::Path) -> Result<(), String> {
     write(dir.join("YABox.icon").join("icon.json"), LAYERED_ICON_JSON.as_bytes())?;
     write(dir.join("YABox.icon").join("Assets").join("dibujo.svg"), layered_icon_drawing().as_bytes())?;
     let android = dir.join("android");
+    // The layers are 108 dp to the icon's 48; the launcher shows their middle 72 dp as the tile (as
+    // YA! Font's), and the drawing takes the same share of it as on the tile, inside the 66 dp
+    // circle every launcher keeps whole. At night (the system's dark theme) the drawing in its dark
+    // look on the family's dark tile colour.
+    let tile = 1024.0 * 72.0 / 108.0;
     for (folder, px) in ANDROID_ICONS {
         write(android.join(folder).join("ic_launcher.png"), &svg_png(app_svg(false), px)?)?;
-        // The layers are 108 dp to the icon's 48; the launcher keeps a circle of 66 whole, so the
-        // tile's 824 goes to 60 dp.
         let layer = px * 108 / 48;
-        write(android.join(folder).join("ic_launcher_foreground.png"), &svg_png(&drawing_svg(1024.0 * 60.0 / 108.0, Look::Light), layer)?)?;
-        write(android.join(folder).join("ic_launcher_monochrome.png"), &svg_png(&drawing_svg(1024.0 * 60.0 / 108.0, Look::Mono), layer)?)?;
+        write(android.join(folder).join("ic_launcher_foreground.png"), &svg_png(&drawing_svg(tile, Look::Light), layer)?)?;
+        write(android.join(folder).join("ic_launcher_monochrome.png"), &svg_png(&drawing_svg(tile, Look::Mono), layer)?)?;
+        let night = folder.replace("mipmap-", "mipmap-night-");
+        write(android.join(night).join("ic_launcher_foreground.png"), &svg_png(&drawing_svg(tile, Look::Dark), layer)?)?;
     }
     write(android.join("mipmap-anydpi-v26").join("ic_launcher.xml"), ANDROID_ADAPTIVE_XML.as_bytes())?;
-    write(
-        android.join("values").join("ic_launcher_background.xml"),
-        format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">{TILE_COLOR}</color>\n</resources>\n").as_bytes(),
-    )
+    let background = |c: &str| format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">{c}</color>\n</resources>\n");
+    write(android.join("values").join("ic_launcher_background.xml"), background(TILE_COLOR).as_bytes())?;
+    write(android.join("values-night").join("ic_launcher_background.xml"), background(TILE_COLOR_NIGHT).as_bytes())
 }
 
 /// A drawing as a Windows .ico at `ICO_SIZES`: up to 48 pixels as 32-bit bitmaps (which every
@@ -851,8 +891,8 @@ mod tests {
         }
     }
 
-    /// The person's drawing is measured by what is drawn, and lands whole inside the tile (10 %
-    /// larger than the first one, and still clear of its rounded corners).
+    /// The person's drawing is measured by what is drawn, and lands whole inside the tile (as large
+    /// in it as YA! Font's, clear of its rounded corners).
     #[test]
     fn drawing_fits_the_tile() {
         let (_, [x, y, w, h]) = super::drawing_parts();
@@ -862,17 +902,23 @@ mod tests {
         let alone = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\">{}</svg>", super::drawing_in(512.0, 512.0, super::DRAWING_ON_TILE, super::Look::Light));
         let pm = super::rasterize(&alone, px).unwrap();
         let r = 412.0 * px as f32 / 1024.0;
-        let mut drawn = 0;
+        let (mut drawn, mut lo, mut hi) = (0usize, [px; 2], [0u32; 2]);
         for yy in 0..px {
             for xx in 0..px {
                 if pm.pixel(xx, yy).map(|p| p.alpha()).unwrap_or(0) > 24 {
                     drawn += 1;
+                    lo = [lo[0].min(xx), lo[1].min(yy)];
+                    hi = [hi[0].max(xx), hi[1].max(yy)];
                     let (dx, dy) = ((xx as f32 + 0.5 - px as f32 / 2.0).abs() / r, (yy as f32 + 0.5 - px as f32 / 2.0).abs() / r);
                     assert!(dx.powi(5) + dy.powi(5) <= 1.0, "el dibujo se sale del recuadro en {xx},{yy}");
                 }
             }
         }
-        assert!(drawn > (px * px / 5) as usize, "el dibujo ocupa el recuadro ({drawn} píxeles)");
+        // As large in the tile as YA! Font's drawing: 598 of the icon's 1024 points, its longer side.
+        let side = super::DRAWING_ON_TILE * px as f32 / 1024.0;
+        let longer = (hi[0] - lo[0]).max(hi[1] - lo[1]) as f32 + 1.0;
+        assert!((longer - side).abs() <= 3.0, "el dibujo mide {longer} píxeles de {px}; el de YA! Font, {side}");
+        assert!(drawn as f32 > side * side / 4.0, "el dibujo ocupa su recuadro ({drawn} píxeles)");
         // The icon's corners stay clear (the tile is rounded) and its middle is drawn on.
         let icon = super::rasterize(super::app_svg(false), 128).unwrap();
         assert_eq!(icon.pixel(1, 1).map(|p| p.alpha()), Some(0));
